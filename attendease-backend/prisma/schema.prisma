@@ -1,0 +1,314 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  student
+  faculty
+  adviser
+  admin
+}
+
+enum SessionStatus {
+  scheduled
+  held
+  no_class
+}
+
+enum AttendanceStatus {
+  present
+  absent
+  late
+  excused
+}
+
+enum WarningStatus {
+  active
+  acknowledged
+  monitoring
+  escalated
+  resolved
+}
+enum WarningRiskLevel {
+  low
+  moderate
+  high
+}
+
+enum ExcuseStatus {
+  pending
+  approved
+  rejected
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  idNumber     String   @unique @map("id_number") @db.VarChar(20)
+  fullName     String   @map("full_name") @db.VarChar(100)
+  email        String   @unique @db.VarChar(100)
+  passwordHash String   @map("password_hash") @db.VarChar(255)
+  role         UserRole
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  handledSubjects      Subject[]            @relation("FacultySubjects")
+  enrollments          Enrollment[]         @relation("StudentEnrollments")
+  markedAttendances    AttendanceRecord[]   @relation("AttendanceMarker")
+  auditChanges         AttendanceAuditLog[] @relation("AuditChanger")
+  acknowledgedWarnings EarlyWarning[]       @relation("WarningAcknowledger")
+  submittedExcuses     ExcuseRequest[]      @relation("ExcuseStudent")
+  reviewedExcuses      ExcuseRequest[]      @relation("ExcuseReviewer")
+  notifications        Notification[]
+  studentGrades        Grade[]              @relation("StudentGrades")
+  recordedGrades       Grade[]              @relation("GradeRecorder")
+  studentAppointments  Appointment[]        @relation("StudentAppointments")
+  adviserAppointments  Appointment[]        @relation("AdviserAppointments")
+
+// Added relation from revision
+  monitoringLogs       EarlyWarningMonitoringLog[] @relation("WarningMonitorLogs")
+
+  @@map("users")
+}
+
+model Subject {
+  id          Int      @id @default(autoincrement())
+  facultyId   Int      @map("faculty_id")
+  subjectCode String   @unique @map("subject_code") @db.VarChar(20)
+  subjectName String   @map("subject_name") @db.VarChar(100)
+  section     String   @default("BSIT 2A") @db.VarChar(50)
+  schedule    String   @db.VarChar(100)
+  room        String?  @db.VarChar(50)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  faculty       User           @relation("FacultySubjects", fields: [facultyId], references: [id])
+  enrollments   Enrollment[]
+  classSessions ClassSession[]
+  grades        Grade[]
+
+  @@index([facultyId])
+  @@map("subjects")
+}
+
+model Enrollment {
+  id           Int    @id @default(autoincrement())
+  studentId    Int    @map("student_id")
+  subjectId    Int    @map("subject_id")
+  semester     String @db.VarChar(20)
+  academicYear String @map("academic_year") @db.VarChar(20)
+
+  student           User               @relation("StudentEnrollments", fields: [studentId], references: [id])
+  subject           Subject            @relation(fields: [subjectId], references: [id])
+  attendanceRecords AttendanceRecord[]
+  earlyWarnings     EarlyWarning[]
+
+  @@unique([studentId, subjectId, semester, academicYear])
+  @@index([subjectId])
+  @@map("enrollments")
+}
+
+model Grade {
+  id           Int      @id @default(autoincrement())
+  studentId    Int      @map("student_id")
+  subjectId    Int      @map("subject_id")
+  semester     String   @db.VarChar(20)
+  academicYear String   @map("academic_year") @db.VarChar(20)
+  midtermGrade Decimal? @map("midterm_grade") @db.Decimal(4, 2)
+  finalGrade   Decimal? @map("final_grade") @db.Decimal(4, 2)
+  remarks      String?  @db.VarChar(100)
+  recordedBy   Int?     @map("recorded_by")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  student  User    @relation("StudentGrades", fields: [studentId], references: [id])
+  subject  Subject @relation(fields: [subjectId], references: [id])
+  recorder User?   @relation("GradeRecorder", fields: [recordedBy], references: [id])
+
+  @@unique([studentId, subjectId, semester, academicYear])
+  @@index([subjectId])
+  @@map("grades")
+}
+
+model ClassSession {
+  id                 Int           @id @default(autoincrement())
+  subjectId          Int           @map("subject_id")
+  sessionDate        DateTime      @map("session_date") @db.Date
+  startTime          DateTime?     @map("start_time") @db.Time(0)
+  endTime            DateTime?     @map("end_time") @db.Time(0)
+  status             SessionStatus @default(scheduled)
+  cancellationReason String?       @map("cancellation_reason") @db.VarChar(255)
+  isAttendanceLocked Boolean       @default(false) @map("is_attendance_locked")
+
+  subject           Subject            @relation(fields: [subjectId], references: [id])
+  attendanceRecords AttendanceRecord[]
+
+  @@unique([subjectId, sessionDate])
+  @@index([sessionDate])
+  @@map("class_sessions")
+}
+
+model AttendanceRecord {
+  id           Int              @id @default(autoincrement())
+  enrollmentId Int              @map("enrollment_id")
+  sessionId    Int              @map("session_id")
+  status       AttendanceStatus
+  remarks      String?          @db.VarChar(255)
+  markedBy     Int              @map("marked_by")
+  recordedAt   DateTime         @default(now()) @map("recorded_at")
+
+  enrollment     Enrollment           @relation(fields: [enrollmentId], references: [id])
+  session        ClassSession         @relation(fields: [sessionId], references: [id])
+  marker         User                 @relation("AttendanceMarker", fields: [markedBy], references: [id])
+  auditLogs      AttendanceAuditLog[]
+  excuseRequests ExcuseRequest[]
+
+  @@unique([enrollmentId, sessionId])
+  @@index([sessionId])
+  @@map("attendance_records")
+}
+
+model EarlyWarningCategory {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique @db.VarChar(100)
+  description String?  @db.VarChar(255)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  earlyWarnings EarlyWarning[]
+
+  @@map("early_warning_categories")
+}
+
+model EarlyWarning {
+  id                  Int           @id @default(autoincrement())
+  enrollmentId        Int           @map("enrollment_id")
+  categoryId          Int           @map("category_id")
+  consecutiveAbsences Int           @default(0) @map("consecutive_absences")
+  absenceCount        Int           @default(0) @map("absence_count")
+  warningStatus       WarningStatus @default(active) @map("warning_status")
+  remarks             String?       @db.VarChar(255)
+  acknowledgedBy      Int?          @map("acknowledged_by")
+  acknowledgedAt      DateTime?     @map("acknowledged_at")
+  triggeredAt         DateTime      @default(now()) @map("triggered_at")
+  resolvedAt          DateTime?     @map("resolved_at")
+
+// Added new field from revision
+
+  riskLevel           WarningRiskLevel @default(moderate) @map("risk_level")
+  rangeLabel          String           @default("At Risk (2 Consecutive Absences)") @map("range_label") @db.VarChar(120)
+  triggerBasis        String?          @map("trigger_basis") @db.Text
+  verificationNotes   String?          @map("verification_notes") @db.Text
+  monitoringStartedAt DateTime?        @map("monitoring_started_at")
+  nextReviewDate      DateTime?        @map("next_review_date") @db.Date
+  recoveryStreak      Int              @default(0) @map("recovery_streak")
+  resolutionNotes     String?          @map("resolution_notes") @db.Text
+
+  enrollment   Enrollment           @relation(fields: [enrollmentId], references: [id])
+  category     EarlyWarningCategory @relation(fields: [categoryId], references: [id])
+  acknowledger User?                @relation("WarningAcknowledger", fields: [acknowledgedBy], references: [id])
+  appointments Appointment[]
+  monitoringLogs      EarlyWarningMonitoringLog[]
+
+  @@index([enrollmentId, warningStatus])
+  @@index([categoryId])
+  @@map("early_warnings")
+}
+
+model AppointmentStatus {
+  id          Int     @id @default(autoincrement())
+  statusName  String  @unique @map("status_name") @db.VarChar(50)
+  description String? @db.VarChar(255)
+
+  appointments Appointment[]
+
+  @@map("appointment_statuses")
+}
+
+model Appointment {
+  id             Int      @id @default(autoincrement())
+  studentId      Int      @map("student_id")
+  adviserId      Int      @map("adviser_id")
+  earlyWarningId Int?     @map("early_warning_id")
+  statusId       Int      @map("status_id")
+  scheduledAt    DateTime @map("scheduled_at")
+  purpose        String   @db.VarChar(255)
+  notes          String?  @db.VarChar(255)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  student      User              @relation("StudentAppointments", fields: [studentId], references: [id])
+  adviser      User              @relation("AdviserAppointments", fields: [adviserId], references: [id])
+  earlyWarning EarlyWarning?     @relation(fields: [earlyWarningId], references: [id])
+  status       AppointmentStatus @relation(fields: [statusId], references: [id])
+
+  @@index([studentId])
+  @@index([adviserId])
+  @@index([statusId])
+  @@map("appointments")
+}
+
+model Notification {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  type      String   @db.VarChar(30)
+  message   String   @db.VarChar(255)
+  isRead    Boolean  @default(false) @map("is_read")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@map("notifications")
+}
+
+model AttendanceAuditLog {
+  id                 Int              @id @default(autoincrement())
+  attendanceRecordId Int              @map("attendance_record_id")
+  oldStatus          AttendanceStatus @map("old_status")
+  newStatus          AttendanceStatus @map("new_status")
+  changedBy          Int              @map("changed_by")
+  changedAt          DateTime         @default(now()) @map("changed_at")
+  reason             String?          @db.VarChar(255)
+
+  attendanceRecord AttendanceRecord @relation(fields: [attendanceRecordId], references: [id])
+  changer          User             @relation("AuditChanger", fields: [changedBy], references: [id])
+
+  @@map("attendance_audit_log")
+}
+
+model ExcuseRequest {
+  id                 Int          @id @default(autoincrement())
+  attendanceRecordId Int          @map("attendance_record_id")
+  studentId          Int          @map("student_id")
+  reason             String       @db.VarChar(255)
+  attachmentUrl      String?      @map("attachment_url") @db.VarChar(255)
+  status             ExcuseStatus @default(pending)
+  reviewedBy         Int?         @map("reviewed_by")
+  reviewedAt         DateTime?    @map("reviewed_at")
+
+  attendanceRecord AttendanceRecord @relation(fields: [attendanceRecordId], references: [id])
+  student          User             @relation("ExcuseStudent", fields: [studentId], references: [id])
+  reviewer         User?            @relation("ExcuseReviewer", fields: [reviewedBy], references: [id])
+
+  @@map("excuse_requests")
+}
+model EarlyWarningMonitoringLog {
+  id          Int      @id @default(autoincrement())
+  warningId   Int      @map("warning_id")
+  monitoredBy Int      @map("monitored_by")
+  actionTaken String   @map("action_taken") @db.VarChar(100)
+  notes       String?  @db.Text
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  warning EarlyWarning @relation(fields: [warningId], references: [id], onDelete: Cascade)
+  monitor User         @relation("WarningMonitorLogs", fields: [monitoredBy], references: [id])
+
+  @@index([warningId])
+  @@map("early_warning_monitoring_logs")
+}

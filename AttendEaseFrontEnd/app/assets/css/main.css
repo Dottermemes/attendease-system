@@ -1,0 +1,79 @@
+
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap');
+
+:root {
+  --primary: #3478F6;
+  --sidebar: #1E59CB;
+  --pale-blue: #EDF4FF;
+  --background: #F4F7FC;
+  --surface: #FFFFFF;
+  --text: #182B49;
+  --muted: #64748B;
+  --border: #E8EDF5;
+  --present: #14532D;
+  --absent: #B42318;
+  --late: #A16207;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: 'IBM Plex Sans', sans-serif;
+  background: var(--background);
+  color: var(--text);
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+}
+
+.teacher-layout,
+.student-layout {
+  display: flex;
+  min-height: 100vh;
+  background: var(--background);
+}
+
+.teacher-main,
+.student-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.teacher-content,
+.student-content {
+  padding: 24px;
+}
+
+/* Dark mode foundation */
+.dark-mode {
+  --background: #101827;
+  --surface: #1E293B;
+  --text: #F1F5F9;
+  --muted: #94A3B8;
+  --border: #334155;
+  color: var(--text);
+  background: var(--background);
+}
+
+.dark-mode .teacher-content,
+.dark-mode .student-content {
+  background: var(--background);
+}
+
+/* Responsive layout */
+@media (max-width: 768px) {
+  .teacher-layout,
+  .student-layout {
+    flex-direction: column;
+  }
+
+  .teacher-content,
+  .student-content {
+    padding: 16px;
+  }
+}

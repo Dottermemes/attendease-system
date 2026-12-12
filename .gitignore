@@ -1,0 +1,52 @@
+# Dependencies
+node_modules/
+
+# Environment variables (keep example templates tracked)
+.env
+.env.*
+!.env.example
+
+# Build & framework outputs (NestJS + Nuxt)
+dist/
+build/
+.nuxt/
+.output/
+.nitro/
+.cache/
+.data/
+*.tsbuildinfo
+
+# Prisma generated client output (if custom output is used)
+attendease-backend/src/generated/prisma/
+
+# Logs & runtime files
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+pids/
+*.pid
+*.seed
+*.pid.lock
+
+# Test coverage & temp files
+coverage/
+.nyc_output/
+.temp/
+.tmp/
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Editor / IDE files
+.idea/
+.fleet/
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
