@@ -9,10 +9,12 @@ import { TeacherAttendanceModule } from './modules/teacher-backend/teacher-atten
 import { TeacherSubjectsModule } from './modules/teacher-backend/teacher-subjects/teacher-subjects.module.js';
 import { TeacherCalendarModule } from './modules/teacher-backend/teacher-calendar/teacher-calendar.module.js';
 import { TeacherEarlyWarningsModule } from './modules/teacher-backend/teacher-early-warnings/teacher-early-warnings.module.js';
+import { TeacherConcernsModule } from './modules/teacher-backend/teacher-concerns/teacher-concerns.module.js';
 import { StudentAttendanceModule } from './modules/student-backend/student-attendance/student-attendance.module.js';
 import { StudentDashboardModule } from './modules/student-backend/student-dashboard/student-dashboard.module.js';
 import { StudentCalendarModule } from './modules/student-backend/student-calendar/student-calendar.module.js';
 import { StudentEarlyWarningsModule } from './modules/student-backend/student-early-warnings/student-early-warnings.module.js';
+import { StudentActionCenterModule } from './modules/student-backend/student-action-center/student-action-center.module.js';
 
 @Module({
   imports: [
@@ -24,10 +26,12 @@ import { StudentEarlyWarningsModule } from './modules/student-backend/student-ea
     TeacherSubjectsModule,
     TeacherCalendarModule,
     TeacherEarlyWarningsModule,
+    TeacherConcernsModule,
     StudentAttendanceModule,
     StudentDashboardModule,
     StudentCalendarModule,
     StudentEarlyWarningsModule,
+    StudentActionCenterModule,
   ],
   controllers: [AppController],
   providers: [AppService],

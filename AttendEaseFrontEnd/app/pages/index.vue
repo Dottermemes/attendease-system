@@ -1,26 +1,33 @@
+<script setup lang="ts">
+import { onMounted } from 'vue'
+
+definePageMeta({
+  layout: false,
+})
+
+const { token, user, fetchMe, getPortalPath } = useAuth()
+
+onMounted(async () => {
+  if (token.value && !user.value) {
+    await fetchMe()
+  }
+
+  const destination = user.value ? getPortalPath(user.value.role) : '/login'
+  await navigateTo(destination, { replace: true })
+})
+</script>
+
 <template>
-  <main class="portal-landing">
-    <section class="portal-card">
-      <div class="portal-header">
-        <h1>AttendEase</h1>
-        <p>Select a portal to continue.</p>
-      </div>
-
-      <div class="portal-links">
-        <NuxtLink to="/student" class="portal-link">
-          Go to Student Portal
-        </NuxtLink>
-
-        <NuxtLink to="/teacher" class="portal-link secondary">
-          Go to Teacher Portal
-        </NuxtLink>
-      </div>
+  <main class="portal-redirect">
+    <section class="redirect-card">
+      <h1>AttendEase</h1>
+      <p>Redirecting to your portal...</p>
     </section>
   </main>
 </template>
 
 <style scoped>
-.portal-landing {
+.portal-redirect {
   min-height: 100vh;
   display: flex;
   align-items: center;
@@ -29,54 +36,26 @@
   background: var(--background);
 }
 
-.portal-card {
+.redirect-card {
   width: 100%;
-  max-width: 420px;
-  padding: 32px;
+  max-width: 360px;
+  padding: 28px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 6px;
   text-align: center;
 }
 
-.portal-header h1 {
+.redirect-card h1 {
   margin: 0 0 8px;
   color: var(--text);
-  font-size: 28px;
+  font-size: 24px;
   font-weight: 700;
 }
 
-.portal-header p {
-  margin: 0 0 24px;
+.redirect-card p {
+  margin: 0;
   color: var(--muted);
   font-size: 14px;
-}
-
-.portal-links {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.portal-link {
-  display: block;
-  padding: 12px 16px;
-  border-radius: 4px;
-  background: var(--primary);
-  color: #ffffff;
-  font-size: 14px;
-  font-weight: 600;
-  text-decoration: none;
-  border: 1px solid var(--primary);
-}
-
-.portal-link.secondary {
-  background: var(--pale-blue);
-  color: var(--sidebar);
-  border-color: var(--border);
-}
-
-.portal-link:hover {
-  opacity: 0.92;
 }
 </style>

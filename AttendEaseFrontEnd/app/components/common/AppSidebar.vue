@@ -3,6 +3,8 @@ const props = defineProps<{
   role: 'teacher' | 'student'
   activePage: string
   warningCount?: number
+  sectionLabel?: string
+  roleSubtitle?: string
 }>()
 
 const emit = defineEmits<{
@@ -45,11 +47,21 @@ function navigateToPage(item: { name: string; path?: string }) {
 
 function isActive(item: { name: string; path?: string }) {
   if (item.path) {
-    return route.path === item.path
+    const normalizedRoute = route.path.replace(/\/+$/, '') || '/'
+    const normalizedItem = item.path.replace(/\/+$/, '') || '/'
+    return normalizedRoute === normalizedItem
   }
 
   return props.activePage === item.name
 }
+
+const footerSubtitle = computed(() => {
+  const section = props.sectionLabel || 'BSIT 2A'
+  const detail =
+    props.roleSubtitle ||
+    (props.role === 'teacher' ? 'Faculty' : 'View-only access')
+  return `${section} · ${detail}`
+})
 </script>
 
 <template>
@@ -85,7 +97,7 @@ function isActive(item: { name: string; path?: string }) {
 
     <div class="sidebar-footer">
       <strong>College of Computing</strong>
-      <span>BSIT 2A · {{ role === 'teacher' ? 'Class adviser' : 'View-only access' }}</span>
+      <span>{{ footerSubtitle }}</span>
     </div>
   </aside>
 </template>

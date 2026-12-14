@@ -6,6 +6,9 @@ import type { StudentDashboardOverviewResponse } from '~/types'
 
 const route = useRoute()
 const { get } = useApi()
+const { user, logout, formatRoleLabel } = useAuth()
+const { isDark, toggleTheme } = useTheme()
+const { defaultMonth } = useDefaultDates()
 const { profile, setStudentProfile } = useStudentProfile()
 
 const pageTitles: Record<string, string> = {
@@ -23,9 +26,23 @@ function resolvePageTitle(path: string): string {
 }
 
 const activePage = ref(resolvePageTitle(route.path))
-const isDark = ref(false)
 
-const userName = computed(() => profile.value?.fullName ?? 'Student')
+const userName = computed(
+  () => user.value?.fullName ?? profile.value?.fullName ?? 'Student',
+)
+const roleLabel = computed(() => formatRoleLabel(user.value?.role) || 'Student')
+const sectionLabel = computed(
+  () =>
+    profile.value?.section ||
+    user.value?.section ||
+    user.value?.sections?.[0] ||
+    'Enrolled',
+)
+const termLabel = computed(() => {
+  const sem = profile.value?.semester || '1st Semester'
+  const ay = profile.value?.academicYear || '2026-2027'
+  return `${sem} ${ay}`
+})
 const warningCount = computed(() => profile.value?.activeWarningsCount ?? 0)
 
 watch(
@@ -37,16 +54,16 @@ watch(
 )
 
 onMounted(async () => {
-  if (profile.value) return
+  if (profile.value && profile.value.semester) return
 
   try {
     const data = await get<StudentDashboardOverviewResponse>(
       '/student/dashboard/overview',
-      { month: '2026-09' },
+      { month: defaultMonth },
     )
-    setStudentProfile(data.student)
+    setStudentProfile(data.student, data.academicTerm)
   } catch {
-    // Keep graceful fallback values if API is unreachable or token is unset
+    // Keep graceful fallback values if API is unreachable
   }
 })
 
@@ -54,8 +71,8 @@ const handleNavigate = (page: string) => {
   activePage.value = page
 }
 
-const toggleTheme = () => {
-  isDark.value = !isDark.value
+const handleLogout = async () => {
+  await logout()
 }
 </script>
 
@@ -65,6 +82,8 @@ const toggleTheme = () => {
       role="student"
       :active-page="activePage"
       :warning-count="warningCount"
+      :section-label="sectionLabel"
+      role-subtitle="View-only access"
       @navigate="handleNavigate"
     />
 
@@ -72,9 +91,12 @@ const toggleTheme = () => {
       <AppHeader
         :page-title="activePage"
         role="student"
+        :role-label="roleLabel"
+        :term-label="termLabel"
         :user-name="userName"
         :is-dark="isDark"
         @toggle-theme="toggleTheme"
+        @logout="handleLogout"
       />
 
       <main class="student-content">

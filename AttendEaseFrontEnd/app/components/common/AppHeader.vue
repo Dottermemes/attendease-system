@@ -1,15 +1,24 @@
-
 <script setup lang="ts">
-defineProps<{
+import { computed } from 'vue'
+
+const props = defineProps<{
   pageTitle: string
   role: 'teacher' | 'student'
+  roleLabel?: string
+  termLabel?: string
   userName: string
   isDark: boolean
 }>()
 
 defineEmits<{
   toggleTheme: []
+  logout: []
 }>()
+
+const displayRole = computed(
+  () => props.roleLabel || (props.role === 'teacher' ? 'Teacher' : 'Student'),
+)
+const displayTerm = computed(() => props.termLabel || '1st Semester 2026-2027')
 </script>
 
 <template>
@@ -20,25 +29,35 @@ defineEmits<{
 
     <div class="topbar-right">
       <span class="semester">
-        1st Semester 2026-2027
+        {{ displayTerm }}
       </span>
 
       <div class="user-info">
         <strong>{{ userName }}</strong>
-        <span>{{ role === 'teacher' ? 'Teacher' : 'Student' }}</span>
+        <span>{{ displayRole }}</span>
       </div>
 
-      <button
-        class="theme-toggle"
-        @click="$emit('toggleTheme')"
-        :aria-label="isDark ? 'Switch to light mode' : 'Switch to dark mode'"
-      >
-        {{ isDark ? '☀' : '☾' }}
-      </button>
+      <div class="topbar-actions">
+        <button
+          type="button"
+          class="theme-toggle"
+          :aria-label="isDark ? 'Switch to light mode' : 'Switch to dark mode'"
+          @click="$emit('toggleTheme')"
+        >
+          {{ isDark ? '☀' : '☾' }}
+        </button>
+
+        <button
+          type="button"
+          class="logout-button"
+          @click="$emit('logout')"
+        >
+          Logout
+        </button>
+      </div>
     </div>
   </header>
 </template>
-
 
 <style scoped>
 .topbar {
@@ -91,6 +110,12 @@ defineEmits<{
   font-size: 12px;
 }
 
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .theme-toggle {
   width: 36px;
   height: 36px;
@@ -106,6 +131,25 @@ defineEmits<{
 
 .theme-toggle:hover {
   background: var(--pale-blue);
+  color: var(--sidebar);
+}
+
+.logout-button {
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.logout-button:hover {
+  border-color: var(--absent);
+  color: var(--absent);
+  background: rgba(180, 35, 24, 0.06);
 }
 
 @media (max-width: 768px) {

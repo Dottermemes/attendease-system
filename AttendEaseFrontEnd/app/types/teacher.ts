@@ -495,3 +495,130 @@ export interface CreateMonitoringLogResponse {
     nextReviewDate: string | null
   }
 }
+
+// Teacher Class Management Session Interfaces
+export type ManagedSessionDisplayStatus = 'Scheduled' | 'Held' | 'No Class'
+
+export interface ManagedClassSessionItem {
+  sessionId: number
+  subjectId: number
+  subjectCode: string
+  subjectName: string
+  section: string
+  schedule: string
+  room: string | null
+  date: string
+  startTime: string | null
+  endTime: string | null
+  sessionStatus: 'scheduled' | 'held' | 'no_class'
+  displayStatus: ManagedSessionDisplayStatus
+  cancellationReason: string | null
+  isLocked: boolean
+  recordedCount: number
+}
+
+export interface AllClassSessionsResponse {
+  filters: {
+    subjectId: number | null
+    month: string | null
+    status: 'scheduled' | 'held' | 'no_class' | null
+  }
+  summary: {
+    totalSessions: number
+    scheduledSessions: number
+    heldSessions: number
+    noClassSessions: number
+  }
+  sessions: ManagedClassSessionItem[]
+}
+
+export interface CreateSessionResponse {
+  success: true
+  message: string
+  data: ManagedClassSessionItem
+}
+
+export interface UpdateSessionResponse {
+  success: true
+  message: string
+  roomUpdatedOnSubject: boolean
+  earlyWarningsSynced: boolean
+  data: ManagedClassSessionItem
+}
+
+// Teacher Concerns Response Interfaces
+export type DerivedConcernPriority = 'Low' | 'Medium' | 'High'
+
+export interface TeacherExcuseRequestItem {
+  id: number
+  attendanceRecordId: number
+  studentId: number
+  studentNumber: string
+  studentName: string
+  subjectId: number
+  subjectCode: string
+  subjectName: string
+  sessionDate: string
+  attendanceStatus: string
+  isSessionLocked: boolean
+  reason: string
+  attachmentUrl: string | null
+  status: 'pending' | 'approved' | 'rejected'
+  displayStatus: 'Pending' | 'Approved' | 'Rejected'
+  priority: DerivedConcernPriority
+  submittedAt: string
+  reviewedAt: string | null
+  reviewerName: string | null
+  teacherResponse: string | null
+}
+
+export interface TeacherAppointmentItem {
+  id: number
+  studentId: number
+  studentNumber: string
+  studentName: string
+  earlyWarningId: number | null
+  earlyWarningSubjectCode: string | null
+  earlyWarningSubjectName: string | null
+  scheduledAt: string
+  purpose: string
+  notes: string | null
+  status: string
+  priority: DerivedConcernPriority
+  createdAt: string
+  updatedAt: string
+}
+
+export interface TeacherConcernsResponse {
+  summary: {
+    totalItems: number
+    pendingExcuses: number
+    pendingAppointments: number
+    completedItems: number
+  }
+  excuseRequests: TeacherExcuseRequestItem[]
+  appointments: TeacherAppointmentItem[]
+}
+
+export interface ReviewExcuseResponse {
+  success: true
+  message: string
+  data: {
+    id: number
+    status: 'pending' | 'approved' | 'rejected'
+    attendanceUpdated: boolean
+    earlyWarningSynced: boolean
+    teacherResponse: string
+  }
+}
+
+export interface UpdateAppointmentResponse {
+  success: true
+  message: string
+  data: {
+    id: number
+    status: string
+    scheduledAt: string
+    notes: string | null
+  }
+}

@@ -1,185 +1,328 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted } from 'vue'
+import type {
+  StudentActionCenterResponse,
+  StudentActionMutationResponse,
+  StudentAppointmentItem,
+  StudentExcuseRequestItem,
+} from '~/types'
 
 definePageMeta({
-  layout: 'student'
+  layout: 'student',
 })
 
-type ActionStatus = 'Pending' | 'Under Review' | 'Approved' | 'Declined'
+const { get, post, patch, del } = useApi()
 
-interface StudentAction {
-  id: number
-  type: string
-  subject: string
-  dateSubmitted: string
-  reason: string
-  status: ActionStatus
-  teacherResponse: string
+const data = ref<StudentActionCenterResponse | null>(null)
+const loading = ref(true)
+const errorMessage = ref('')
+const feedbackMessage = ref('')
+
+const activeTab = ref<'excuses' | 'appointments'>('excuses')
+const searchQuery = ref('')
+const excuseStatusFilter = ref<'All' | 'Pending' | 'Approved' | 'Rejected'>('All')
+const appointmentStatusFilter = ref<'All' | 'Pending' | 'Confirmed' | 'Completed' | 'Cancelled'>('All')
+
+// Submit Excuse Request modal
+const showExcuseModal = ref(false)
+const selectedAttendanceRecordId = ref('')
+const excuseReason = ref('')
+const excuseAttachmentUrl = ref('')
+const excuseSubmitting = ref(false)
+const excuseFormError = ref('')
+
+// Request Consultation modal
+const showAppointmentModal = ref(false)
+const selectedAdviserId = ref('')
+const selectedWarningId = ref('')
+const scheduledAtLocal = ref('')
+const appointmentPurpose = ref('')
+const appointmentSubmitting = ref(false)
+const appointmentFormError = ref('')
+
+// Detail modals
+const selectedExcuse = ref<StudentExcuseRequestItem | null>(null)
+const selectedAppointment = ref<StudentAppointmentItem | null>(null)
+const cancellingKey = ref<string | null>(null)
+
+function extractErrorMessage(error: unknown, fallback: string): string {
+  if (error && typeof error === 'object') {
+    const errObj = error as {
+      data?: { message?: string | string[] }
+      message?: string
+    }
+    const apiMsg = errObj.data?.message
+    if (Array.isArray(apiMsg) && apiMsg.length > 0) return apiMsg.join(' ')
+    if (typeof apiMsg === 'string' && apiMsg.trim().length > 0) return apiMsg
+    if (typeof errObj.message === 'string' && errObj.message.trim().length > 0) {
+      return errObj.message
+    }
+  }
+  return fallback
 }
 
-const storageKey = 'attendease-student-actions'
+async function loadActionCenter() {
+  loading.value = true
+  errorMessage.value = ''
 
-const actions = ref<StudentAction[]>([
-  {
-    id: 1,
-    type: 'Request Attendance Review',
-    subject: 'ITE 14 - Data Structures',
-    dateSubmitted: '2026-12-05',
-    reason: 'I was present during our December 3 class, but my attendance record shows that I was absent. I would like to request a review.',
-    status: 'Under Review',
-    teacherResponse: 'Your attendance record is currently being checked.'
-  },
-  {
-    id: 2,
-    type: 'Submit Explanation for Absence',
-    subject: 'ITE 18 - Application Development',
-    dateSubmitted: '2026-12-04',
-    reason: 'I was unable to attend class due to a personal emergency. I would like to explain my absence.',
-    status: 'Approved',
-    teacherResponse: 'Your explanation has been reviewed. Please coordinate with your instructor regarding missed activities.'
+  try {
+    data.value = await get<StudentActionCenterResponse>('/student/action-center')
+  } catch (error: unknown) {
+    errorMessage.value = extractErrorMessage(
+      error,
+      'Unable to load Action Center data from the server.',
+    )
+  } finally {
+    loading.value = false
   }
-])
+}
 
-const actionTypes = [
-  'Request Attendance Review',
-  'Submit Explanation for Absence',
-  'Request Consultation',
-  'Request Attendance Recovery Plan',
-  'Other'
-]
-
-const subjects = [
-  'ITE 14 - Data Structures',
-  'ITE 18 - Application Development',
-  'ITE 12 - Networking',
-  'ITE 15 - Information Management',
-  'ITE 16 - Integrative Programming'
-]
-
-const selectedType = ref('')
-const selectedSubject = ref('')
-const reason = ref('')
-const searchQuery = ref('')
-const statusFilter = ref('All')
-
-const showForm = ref(false)
-const showDetails = ref(false)
-const selectedAction = ref<StudentAction | null>(null)
-const showSuccess = ref(false)
-const formError = ref('')
-
-const totalActions = computed(() => actions.value.length)
-const pendingCount = computed(() =>
-  actions.value.filter(a => a.status === 'Pending').length
+const excuseRequests = computed(() =>
+  Array.isArray(data.value?.excuseRequests) ? data.value.excuseRequests : [],
 )
-const reviewCount = computed(() =>
-  actions.value.filter(a => a.status === 'Under Review').length
+const appointments = computed(() =>
+  Array.isArray(data.value?.appointments) ? data.value.appointments : [],
 )
-const completedCount = computed(() =>
-  actions.value.filter(a =>
-    a.status === 'Approved' || a.status === 'Declined'
-  ).length
+const eligibleRecords = computed(() =>
+  Array.isArray(data.value?.eligibleAttendanceRecords)
+    ? data.value.eligibleAttendanceRecords
+    : [],
+)
+const facultyContacts = computed(() =>
+  Array.isArray(data.value?.facultyContacts) ? data.value.facultyContacts : [],
+)
+const openWarnings = computed(() =>
+  Array.isArray(data.value?.openWarnings) ? data.value.openWarnings : [],
 )
 
-const filteredActions = computed(() => {
-  const search = searchQuery.value.toLowerCase()
+const summary = computed(() => ({
+  totalSubmissions: data.value?.summary.totalSubmissions ?? 0,
+  pendingCount: data.value?.summary.pendingCount ?? 0,
+  approvedOrConfirmedCount: data.value?.summary.approvedOrConfirmedCount ?? 0,
+  closedCount: data.value?.summary.closedCount ?? 0,
+}))
 
-  return actions.value.filter(action => {
+const filteredExcuses = computed(() => {
+  const query = searchQuery.value.toLowerCase().trim()
+
+  return excuseRequests.value.filter((item) => {
     const matchesSearch =
-      action.type.toLowerCase().includes(search) ||
-      action.subject.toLowerCase().includes(search)
+      !query ||
+      item.subjectCode.toLowerCase().includes(query) ||
+      item.subjectName.toLowerCase().includes(query) ||
+      item.reason.toLowerCase().includes(query) ||
+      item.facultyName.toLowerCase().includes(query)
 
     const matchesStatus =
-      statusFilter.value === 'All' ||
-      action.status === statusFilter.value
+      excuseStatusFilter.value === 'All' ||
+      item.displayStatus === excuseStatusFilter.value
 
     return matchesSearch && matchesStatus
   })
 })
 
-function loadActions() {
-  if (typeof localStorage === 'undefined') return
+const filteredAppointments = computed(() => {
+  const query = searchQuery.value.toLowerCase().trim()
 
-  const saved = localStorage.getItem(storageKey)
+  return appointments.value.filter((item) => {
+    const matchesSearch =
+      !query ||
+      item.adviserName.toLowerCase().includes(query) ||
+      item.purpose.toLowerCase().includes(query) ||
+      (item.earlyWarningSubjectCode ?? '').toLowerCase().includes(query)
 
-  if (saved) {
-    try {
-      actions.value = JSON.parse(saved) as StudentAction[]
-    } catch {
-      localStorage.removeItem(storageKey)
-    }
-  }
-}
+    const matchesStatus =
+      appointmentStatusFilter.value === 'All' ||
+      item.status === appointmentStatusFilter.value
 
-function saveActions() {
-  if (typeof localStorage !== 'undefined') {
-    localStorage.setItem(storageKey, JSON.stringify(actions.value))
-  }
-}
+    return matchesSearch && matchesStatus
+  })
+})
 
-function openForm() {
-  selectedType.value = ''
-  selectedSubject.value = ''
-  reason.value = ''
-  formError.value = ''
-  showSuccess.value = false
-  showForm.value = true
-}
-
-function submitAction() {
-  if (!selectedType.value || !selectedSubject.value || !reason.value.trim()) {
-    formError.value = 'Please complete all fields before submitting.'
-    return
-  }
-
-  const newAction: StudentAction = {
-    id: Date.now(),
-    type: selectedType.value,
-    subject: selectedSubject.value,
-    dateSubmitted: new Date().toISOString().slice(0, 10),
-    reason: reason.value.trim(),
-    status: 'Pending',
-    teacherResponse: ''
-  }
-
-  actions.value.unshift(newAction)
-  saveActions()
-
-  showForm.value = false
-  showSuccess.value = true
-
-  selectedType.value = ''
-  selectedSubject.value = ''
-  reason.value = ''
-}
-
-function viewDetails(action: StudentAction) {
-  selectedAction.value = action
-  showDetails.value = true
-}
-
-function cancelAction(id: number) {
-  const confirmed = window.confirm(
-    'Are you sure you want to cancel this pending action?'
-  )
-
-  if (!confirmed) return
-
-  actions.value = actions.value.filter(action => action.id !== id)
-  saveActions()
-}
-
-function formatDate(date: string) {
-  return new Date(`${date}T00:00:00`).toLocaleDateString('en-US', {
+function formatDate(dateStr: string) {
+  const parsed = dateStr.includes('T')
+    ? new Date(dateStr)
+    : new Date(`${dateStr}T00:00:00`)
+  return parsed.toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',
-    year: 'numeric'
+    year: 'numeric',
   })
 }
 
-onMounted(loadActions)
+function formatDateTime(iso: string) {
+  return new Date(iso).toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
 
-watch(actions, saveActions, { deep: true })
+function openExcuseModal() {
+  const firstAvailable = eligibleRecords.value.find((r) => !r.hasPendingExcuse)
+  selectedAttendanceRecordId.value = firstAvailable
+    ? String(firstAvailable.attendanceRecordId)
+    : ''
+  excuseReason.value = ''
+  excuseAttachmentUrl.value = ''
+  excuseFormError.value = ''
+  showExcuseModal.value = true
+}
+
+async function submitExcuseRequest() {
+  if (!selectedAttendanceRecordId.value || !excuseReason.value.trim()) {
+    excuseFormError.value = 'Please select an attendance record and explain your absence or lateness.'
+    return
+  }
+
+  excuseSubmitting.value = true
+  excuseFormError.value = ''
+  feedbackMessage.value = ''
+
+  try {
+    const res = await post<StudentActionMutationResponse>(
+      '/student/action-center/excuse-requests',
+      {
+        attendanceRecordId: Number(selectedAttendanceRecordId.value),
+        reason: excuseReason.value.trim(),
+        ...(excuseAttachmentUrl.value.trim()
+          ? { attachmentUrl: excuseAttachmentUrl.value.trim() }
+          : {}),
+      },
+    )
+
+    showExcuseModal.value = false
+    activeTab.value = 'excuses'
+    feedbackMessage.value = res.message
+    await loadActionCenter()
+  } catch (error: unknown) {
+    excuseFormError.value = extractErrorMessage(
+      error,
+      'Unable to submit excuse request.',
+    )
+  } finally {
+    excuseSubmitting.value = false
+  }
+}
+
+async function cancelExcuse(excuseId: number) {
+  if (!window.confirm('Cancel this pending excuse request?')) return
+
+  cancellingKey.value = `excuse-${excuseId}`
+  errorMessage.value = ''
+  feedbackMessage.value = ''
+
+  try {
+    const res = await del<StudentActionMutationResponse>(
+      `/student/action-center/excuse-requests/${excuseId}`,
+    )
+    feedbackMessage.value = res.message
+    await loadActionCenter()
+  } catch (error: unknown) {
+    errorMessage.value = extractErrorMessage(
+      error,
+      'Unable to cancel excuse request.',
+    )
+  } finally {
+    cancellingKey.value = null
+  }
+}
+
+function openAppointmentModal() {
+  selectedAdviserId.value = facultyContacts.value[0]
+    ? String(facultyContacts.value[0].facultyId)
+    : ''
+  selectedWarningId.value = ''
+  scheduledAtLocal.value = ''
+  appointmentPurpose.value = ''
+  appointmentFormError.value = ''
+  showAppointmentModal.value = true
+}
+
+function onSelectWarning() {
+  if (!selectedWarningId.value) return
+  const warning = openWarnings.value.find(
+    (w) => String(w.warningId) === selectedWarningId.value,
+  )
+  if (warning) {
+    selectedAdviserId.value = String(warning.facultyId)
+  }
+}
+
+async function submitAppointment() {
+  if (
+    !selectedAdviserId.value ||
+    !scheduledAtLocal.value ||
+    !appointmentPurpose.value.trim()
+  ) {
+    appointmentFormError.value =
+      'Please select an instructor, preferred date/time, and purpose.'
+    return
+  }
+
+  const parsedDate = new Date(scheduledAtLocal.value)
+  if (Number.isNaN(parsedDate.getTime())) {
+    appointmentFormError.value = 'Please enter a valid consultation date and time.'
+    return
+  }
+
+  appointmentSubmitting.value = true
+  appointmentFormError.value = ''
+  feedbackMessage.value = ''
+
+  try {
+    const res = await post<StudentActionMutationResponse>(
+      '/student/action-center/appointments',
+      {
+        adviserId: Number(selectedAdviserId.value),
+        scheduledAt: parsedDate.toISOString(),
+        purpose: appointmentPurpose.value.trim(),
+        ...(selectedWarningId.value
+          ? { earlyWarningId: Number(selectedWarningId.value) }
+          : {}),
+      },
+    )
+
+    showAppointmentModal.value = false
+    activeTab.value = 'appointments'
+    feedbackMessage.value = res.message
+    await loadActionCenter()
+  } catch (error: unknown) {
+    appointmentFormError.value = extractErrorMessage(
+      error,
+      'Unable to submit consultation request.',
+    )
+  } finally {
+    appointmentSubmitting.value = false
+  }
+}
+
+async function cancelAppointment(appointmentId: number) {
+  if (!window.confirm('Cancel this pending consultation request?')) return
+
+  cancellingKey.value = `appt-${appointmentId}`
+  errorMessage.value = ''
+  feedbackMessage.value = ''
+
+  try {
+    const res = await patch<StudentActionMutationResponse>(
+      `/student/action-center/appointments/${appointmentId}/cancel`,
+    )
+    feedbackMessage.value = res.message
+    await loadActionCenter()
+  } catch (error: unknown) {
+    errorMessage.value = extractErrorMessage(
+      error,
+      'Unable to cancel consultation request.',
+    )
+  } finally {
+    cancellingKey.value = null
+  }
+}
+
+onMounted(loadActionCenter)
 </script>
 
 <template>
@@ -187,11 +330,30 @@ watch(actions, saveActions, { deep: true })
     <div class="page-heading">
       <div>
         <h1>Student Action Center</h1>
-        <p>Take action on your attendance concerns and communicate with your instructors.</p>
+        <p>Submit attendance excuse requests and schedule consultations with your instructors.</p>
       </div>
 
-      <button class="primary-button" @click="openForm">
-        + Submit an Action
+      <div class="heading-actions">
+        <button type="button" class="primary-button" @click="openExcuseModal">
+          + Submit Excuse Request
+        </button>
+        <button type="button" class="secondary-action-button" @click="openAppointmentModal">
+          + Request Consultation
+        </button>
+      </div>
+    </div>
+
+    <div v-if="errorMessage" class="feedback-banner error-banner">
+      <span>{{ errorMessage }}</span>
+      <button type="button" class="retry-button" @click="loadActionCenter">
+        Retry
+      </button>
+    </div>
+
+    <div v-if="feedbackMessage" class="feedback-banner success-banner">
+      <span>{{ feedbackMessage }}</span>
+      <button type="button" class="dismiss-button" @click="feedbackMessage = ''">
+        ×
       </button>
     </div>
 
@@ -200,109 +362,217 @@ watch(actions, saveActions, { deep: true })
       <div>
         <h3>Take Action on Your Attendance</h3>
         <p>
-          If you have received an Early Warning notification, use this page
-          to explain your situation, request assistance, or arrange a consultation
-          with your instructor.
+          Submit an excuse request linked to a specific Absent or Late class session, or book a
+          consultation with your instructor/adviser to discuss an Early Warning notice.
         </p>
       </div>
     </section>
 
     <div class="summary-grid">
       <div class="summary-card">
-        <span>Total Actions</span>
-        <strong>{{ totalActions }}</strong>
-        <small>All your submissions</small>
+        <span>Total Submissions</span>
+        <strong>{{ summary.totalSubmissions }}</strong>
+        <small>Excuse requests &amp; consultations</small>
       </div>
 
       <div class="summary-card">
         <span>Pending</span>
-        <strong class="pending-text">{{ pendingCount }}</strong>
-        <small>Waiting for instructor</small>
+        <strong class="pending-text">{{ summary.pendingCount }}</strong>
+        <small>Awaiting instructor review</small>
       </div>
 
       <div class="summary-card">
-        <span>Under Review</span>
-        <strong class="review-text">{{ reviewCount }}</strong>
-        <small>Being reviewed</small>
+        <span>Approved / Confirmed</span>
+        <strong class="completed-text">{{ summary.approvedOrConfirmedCount }}</strong>
+        <small>Approved excuses &amp; confirmed slots</small>
       </div>
 
       <div class="summary-card">
-        <span>Completed</span>
-        <strong class="completed-text">{{ completedCount }}</strong>
-        <small>Approved or declined</small>
+        <span>Closed</span>
+        <strong>{{ summary.closedCount }}</strong>
+        <small>Reviewed, completed, or cancelled</small>
       </div>
     </div>
 
     <section class="content-card">
       <div class="section-heading">
-        <div>
-          <h2>My Action History</h2>
-          <p>Track the progress of your submitted actions.</p>
+        <div class="tab-bar">
+          <button
+            type="button"
+            class="tab-button"
+            :class="{ active: activeTab === 'excuses' }"
+            @click="activeTab = 'excuses'"
+          >
+            Excuse Requests ({{ excuseRequests.length }})
+          </button>
+          <button
+            type="button"
+            class="tab-button"
+            :class="{ active: activeTab === 'appointments' }"
+            @click="activeTab = 'appointments'"
+          >
+            Consultations ({{ appointments.length }})
+          </button>
         </div>
-        <span class="record-count">{{ filteredActions.length }} records</span>
+
+        <span class="record-count">
+          {{
+            activeTab === 'excuses'
+              ? `${filteredExcuses.length} excuse(s)`
+              : `${filteredAppointments.length} consultation(s)`
+          }}
+        </span>
       </div>
 
       <div class="filters">
         <input
           v-model="searchQuery"
           type="text"
-          placeholder="Search action or subject..."
+          :placeholder="
+            activeTab === 'excuses'
+              ? 'Search subject, instructor, or reason...'
+              : 'Search instructor, subject, or purpose...'
+          "
         />
 
-        <select v-model="statusFilter">
-          <option>All</option>
-          <option>Pending</option>
-          <option>Under Review</option>
-          <option>Approved</option>
-          <option>Declined</option>
+        <select v-if="activeTab === 'excuses'" v-model="excuseStatusFilter">
+          <option value="All">All Statuses</option>
+          <option value="Pending">Pending</option>
+          <option value="Approved">Approved</option>
+          <option value="Rejected">Rejected</option>
+        </select>
+
+        <select v-else v-model="appointmentStatusFilter">
+          <option value="All">All Statuses</option>
+          <option value="Pending">Pending</option>
+          <option value="Confirmed">Confirmed</option>
+          <option value="Completed">Completed</option>
+          <option value="Cancelled">Cancelled</option>
         </select>
       </div>
 
-      <div class="table-wrapper">
+      <div v-if="loading && !data" class="empty-state">
+        Loading your submissions...
+      </div>
+
+      <!-- Excuse Requests Table -->
+      <div v-else-if="activeTab === 'excuses'" class="table-wrapper">
         <table>
           <thead>
             <tr>
-              <th>Action Type</th>
               <th>Subject</th>
+              <th>Class Date</th>
+              <th>Record Status</th>
               <th>Date Submitted</th>
+              <th>Request Status</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+
+          <tbody>
+            <tr v-for="item in filteredExcuses" :key="item.id">
+              <td class="action-name">
+                {{ item.subjectCode }} - {{ item.subjectName }}
+                <small class="sub-line">{{ item.facultyName }}</small>
+              </td>
+              <td>{{ formatDate(item.sessionDate) }}</td>
+              <td>{{ item.attendanceStatus }}</td>
+              <td>{{ formatDate(item.submittedAt) }}</td>
+              <td>
+                <span
+                  class="status-badge"
+                  :class="item.displayStatus.toLowerCase()"
+                >
+                  {{ item.displayStatus }}
+                </span>
+              </td>
+              <td>
+                <div class="row-actions">
+                  <button
+                    type="button"
+                    class="view-button"
+                    @click="selectedExcuse = item"
+                  >
+                    View
+                  </button>
+                  <button
+                    v-if="item.status === 'pending'"
+                    type="button"
+                    class="cancel-button"
+                    :disabled="cancellingKey === `excuse-${item.id}`"
+                    @click="cancelExcuse(item.id)"
+                  >
+                    {{ cancellingKey === `excuse-${item.id}` ? 'Cancelling...' : 'Cancel' }}
+                  </button>
+                </div>
+              </td>
+            </tr>
+
+            <tr v-if="filteredExcuses.length === 0">
+              <td colspan="6" class="empty-state">
+                No excuse requests found. Use “+ Submit Excuse Request” for an Absent or Late session.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Consultation Appointments Table -->
+      <div v-else class="table-wrapper">
+        <table>
+          <thead>
+            <tr>
+              <th>Instructor / Adviser</th>
+              <th>Scheduled Date &amp; Time</th>
+              <th>Purpose</th>
               <th>Status</th>
               <th>Action</th>
             </tr>
           </thead>
 
           <tbody>
-            <tr v-for="action in filteredActions" :key="action.id">
-              <td class="action-name">{{ action.type }}</td>
-              <td>{{ action.subject }}</td>
-              <td>{{ formatDate(action.dateSubmitted) }}</td>
+            <tr v-for="appt in filteredAppointments" :key="appt.id">
+              <td class="action-name">
+                {{ appt.adviserName }}
+                <small v-if="appt.earlyWarningSubjectCode" class="sub-line">
+                  Linked warning: {{ appt.earlyWarningSubjectCode }}
+                </small>
+              </td>
+              <td>{{ formatDateTime(appt.scheduledAt) }}</td>
+              <td class="purpose-cell">{{ appt.purpose }}</td>
               <td>
                 <span
                   class="status-badge"
-                  :class="action.status.toLowerCase().replace(' ', '-')"
+                  :class="appt.status.toLowerCase()"
                 >
-                  {{ action.status }}
+                  {{ appt.status }}
                 </span>
               </td>
               <td>
                 <div class="row-actions">
-                  <button class="view-button" @click="viewDetails(action)">
+                  <button
+                    type="button"
+                    class="view-button"
+                    @click="selectedAppointment = appt"
+                  >
                     View
                   </button>
-
                   <button
-                    v-if="action.status === 'Pending'"
+                    v-if="appt.status === 'Pending'"
+                    type="button"
                     class="cancel-button"
-                    @click="cancelAction(action.id)"
+                    :disabled="cancellingKey === `appt-${appt.id}`"
+                    @click="cancelAppointment(appt.id)"
                   >
-                    Cancel
+                    {{ cancellingKey === `appt-${appt.id}` ? 'Cancelling...' : 'Cancel' }}
                   </button>
                 </div>
               </td>
             </tr>
 
-            <tr v-if="filteredActions.length === 0">
+            <tr v-if="filteredAppointments.length === 0">
               <td colspan="5" class="empty-state">
-                No actions found. Submit an action if you need assistance.
+                No consultation requests found. Use “+ Request Consultation” to schedule a session.
               </td>
             </tr>
           </tbody>
@@ -310,125 +580,236 @@ watch(actions, saveActions, { deep: true })
       </div>
     </section>
 
-    <section class="guidance-card">
-      <h2>How the Action Center Works</h2>
-
-      <div class="guidance-grid">
-        <div>
-          <span class="step-number">01</span>
-          <h3>Submit an Action</h3>
-          <p>Choose the type of assistance you need and explain your situation.</p>
-        </div>
-
-        <div>
-          <span class="step-number">02</span>
-          <h3>Wait for Review</h3>
-          <p>Your instructor can review your submission and provide feedback.</p>
-        </div>
-
-        <div>
-          <span class="step-number">03</span>
-          <h3>Check the Result</h3>
-          <p>Return to your action history to see the status and instructor response.</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- Submit Action Modal -->
-    <div v-if="showForm" class="modal-overlay" @click.self="showForm = false">
+    <!-- Submit Excuse Request Modal -->
+    <div v-if="showExcuseModal" class="modal-overlay" @click.self="showExcuseModal = false">
       <section class="modal-card">
         <div class="modal-heading">
           <div>
-            <h2>Submit an Action</h2>
-            <p>Provide the details of your request.</p>
+            <h2>Submit Excuse Request</h2>
+            <p>Link your explanation to a specific Absent or Late attendance record.</p>
           </div>
-          <button class="close-button" @click="showForm = false">×</button>
+          <button type="button" class="close-button" @click="showExcuseModal = false">×</button>
         </div>
 
-        <form @submit.prevent="submitAction">
+        <form @submit.prevent="submitExcuseRequest">
           <div class="form-group">
-            <label for="actionType">Action Type</label>
-            <select id="actionType" v-model="selectedType">
-              <option value="" disabled>Select an action</option>
-              <option v-for="type in actionTypes" :key="type" :value="type">
-                {{ type }}
+            <label for="attendanceRecord">Attendance Record</label>
+            <select
+              id="attendanceRecord"
+              v-model="selectedAttendanceRecordId"
+              required
+            >
+              <option value="" disabled>Select an Absent or Late session</option>
+              <option
+                v-for="rec in eligibleRecords"
+                :key="rec.attendanceRecordId"
+                :value="String(rec.attendanceRecordId)"
+                :disabled="rec.hasPendingExcuse"
+              >
+                {{ rec.subjectCode }} · {{ formatDate(rec.sessionDate) }} ({{ rec.status }})
+                {{ rec.hasPendingExcuse ? ' — Pending request exists' : '' }}
               </option>
             </select>
+            <small v-if="eligibleRecords.length === 0" class="field-hint">
+              You currently have no Absent or Late attendance records eligible for an excuse request.
+            </small>
           </div>
 
           <div class="form-group">
-            <label for="actionSubject">Subject</label>
-            <select id="actionSubject" v-model="selectedSubject">
-              <option value="" disabled>Select a subject</option>
-              <option v-for="subject in subjects" :key="subject" :value="subject">
-                {{ subject }}
-              </option>
-            </select>
-          </div>
-
-          <div class="form-group">
-            <label for="actionReason">Explanation / Reason</label>
+            <label for="excuseReason">Explanation / Reason ({{ excuseReason.length }}/255)</label>
             <textarea
-              id="actionReason"
-              v-model="reason"
-              rows="5"
-              placeholder="Explain your situation or what assistance you need..."
+              id="excuseReason"
+              v-model="excuseReason"
+              rows="4"
+              maxlength="255"
+              placeholder="Explain why you were absent or late..."
+              required
             ></textarea>
           </div>
 
-          <p v-if="formError" class="error-message">{{ formError }}</p>
+          <div class="form-group">
+            <label for="attachmentUrl">Supporting Document URL (optional)</label>
+            <input
+              id="attachmentUrl"
+              v-model="excuseAttachmentUrl"
+              type="url"
+              maxlength="255"
+              placeholder="https://drive.google.com/..."
+            />
+          </div>
+
+          <p v-if="excuseFormError" class="error-message">{{ excuseFormError }}</p>
 
           <div class="modal-actions">
-            <button type="button" class="secondary-button" @click="showForm = false">
+            <button type="button" class="secondary-button" @click="showExcuseModal = false">
               Cancel
             </button>
-            <button type="submit" class="primary-button">
-              Submit Request
+            <button
+              type="submit"
+              class="primary-button"
+              :disabled="excuseSubmitting || eligibleRecords.length === 0"
+            >
+              {{ excuseSubmitting ? 'Submitting...' : 'Submit Excuse' }}
             </button>
           </div>
         </form>
       </section>
     </div>
 
-    <!-- Action Details Modal -->
-    <div v-if="showDetails && selectedAction" class="modal-overlay" @click.self="showDetails = false">
+    <!-- Request Consultation Modal -->
+    <div
+      v-if="showAppointmentModal"
+      class="modal-overlay"
+      @click.self="showAppointmentModal = false"
+    >
       <section class="modal-card">
         <div class="modal-heading">
           <div>
-            <h2>Action Details</h2>
-            <p>Review your submission and instructor feedback.</p>
+            <h2>Request Consultation</h2>
+            <p>Book a consultation slot with one of your instructors or class adviser.</p>
           </div>
-          <button class="close-button" @click="showDetails = false">×</button>
+          <button
+            type="button"
+            class="close-button"
+            @click="showAppointmentModal = false"
+          >
+            ×
+          </button>
+        </div>
+
+        <form @submit.prevent="submitAppointment">
+          <div v-if="openWarnings.length > 0" class="form-group">
+            <label for="linkedWarning">Link to Open Early Warning (optional)</label>
+            <select
+              id="linkedWarning"
+              v-model="selectedWarningId"
+              @change="onSelectWarning"
+            >
+              <option value="">General consultation (no warning linked)</option>
+              <option
+                v-for="w in openWarnings"
+                :key="w.warningId"
+                :value="String(w.warningId)"
+              >
+                {{ w.subjectCode }} - {{ w.subjectName }} ({{ w.rangeLabel }})
+              </option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="adviserSelect">Instructor / Adviser</label>
+            <select id="adviserSelect" v-model="selectedAdviserId" required>
+              <option value="" disabled>Select an instructor</option>
+              <option
+                v-for="fac in facultyContacts"
+                :key="fac.facultyId"
+                :value="String(fac.facultyId)"
+              >
+                {{ fac.fullName }} ({{ fac.subjects.join(', ') }})
+              </option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="scheduledAt">Preferred Date &amp; Time</label>
+            <input
+              id="scheduledAt"
+              v-model="scheduledAtLocal"
+              type="datetime-local"
+              required
+            />
+          </div>
+
+          <div class="form-group">
+            <label for="appointmentPurpose">Purpose ({{ appointmentPurpose.length }}/255)</label>
+            <textarea
+              id="appointmentPurpose"
+              v-model="appointmentPurpose"
+              rows="4"
+              maxlength="255"
+              placeholder="Describe what you would like to discuss..."
+              required
+            ></textarea>
+          </div>
+
+          <p v-if="appointmentFormError" class="error-message">
+            {{ appointmentFormError }}
+          </p>
+
+          <div class="modal-actions">
+            <button
+              type="button"
+              class="secondary-button"
+              @click="showAppointmentModal = false"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              class="primary-button"
+              :disabled="appointmentSubmitting || facultyContacts.length === 0"
+            >
+              {{ appointmentSubmitting ? 'Submitting...' : 'Submit Consultation' }}
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+
+    <!-- Excuse Request Details Modal -->
+    <div
+      v-if="selectedExcuse"
+      class="modal-overlay"
+      @click.self="selectedExcuse = null"
+    >
+      <section class="modal-card">
+        <div class="modal-heading">
+          <div>
+            <h2>Excuse Request Details</h2>
+            <p>Review your excuse submission and instructor decision.</p>
+          </div>
+          <button type="button" class="close-button" @click="selectedExcuse = null">×</button>
         </div>
 
         <div class="detail-list">
           <div>
-            <span>Action Type</span>
-            <strong>{{ selectedAction.type }}</strong>
-          </div>
-          <div>
             <span>Subject</span>
-            <strong>{{ selectedAction.subject }}</strong>
+            <strong>{{ selectedExcuse.subjectCode }} - {{ selectedExcuse.subjectName }}</strong>
           </div>
           <div>
-            <span>Date Submitted</span>
-            <strong>{{ formatDate(selectedAction.dateSubmitted) }}</strong>
+            <span>Class Date</span>
+            <strong>{{ formatDate(selectedExcuse.sessionDate) }}</strong>
           </div>
           <div>
-            <span>Status</span>
-            <strong>{{ selectedAction.status }}</strong>
+            <span>Current Record</span>
+            <strong>{{ selectedExcuse.attendanceStatus }}</strong>
+          </div>
+          <div>
+            <span>Request Status</span>
+            <strong>{{ selectedExcuse.displayStatus }}</strong>
           </div>
         </div>
 
         <div class="description-box">
           <span>Your Explanation</span>
-          <p>{{ selectedAction.reason }}</p>
+          <p>{{ selectedExcuse.reason }}</p>
+          <p v-if="selectedExcuse.attachmentUrl" class="attachment-line">
+            Attachment:
+            <a :href="selectedExcuse.attachmentUrl" target="_blank" rel="noopener noreferrer">
+              {{ selectedExcuse.attachmentUrl }}
+            </a>
+          </p>
         </div>
 
         <div class="response-box">
-          <span>Instructor Response</span>
-          <p v-if="selectedAction.teacherResponse">
-            {{ selectedAction.teacherResponse }}
+          <span>
+            Instructor Response
+            <template v-if="selectedExcuse.reviewerName">
+              · {{ selectedExcuse.reviewerName }}
+            </template>
+          </span>
+          <p v-if="selectedExcuse.teacherResponse">
+            {{ selectedExcuse.teacherResponse }}
           </p>
           <p v-else class="no-response">
             No instructor response yet. Please check again later.
@@ -436,15 +817,74 @@ watch(actions, saveActions, { deep: true })
         </div>
 
         <div class="modal-actions">
-          <button class="primary-button" @click="showDetails = false">
+          <button type="button" class="primary-button" @click="selectedExcuse = null">
             Close
           </button>
         </div>
       </section>
     </div>
 
-    <div v-if="showSuccess" class="success-notice">
-      Your action has been submitted successfully.
+    <!-- Consultation Details Modal -->
+    <div
+      v-if="selectedAppointment"
+      class="modal-overlay"
+      @click.self="selectedAppointment = null"
+    >
+      <section class="modal-card">
+        <div class="modal-heading">
+          <div>
+            <h2>Consultation Details</h2>
+            <p>Review your consultation schedule and adviser notes.</p>
+          </div>
+          <button
+            type="button"
+            class="close-button"
+            @click="selectedAppointment = null"
+          >
+            ×
+          </button>
+        </div>
+
+        <div class="detail-list">
+          <div>
+            <span>Instructor / Adviser</span>
+            <strong>{{ selectedAppointment.adviserName }}</strong>
+          </div>
+          <div>
+            <span>Scheduled Date &amp; Time</span>
+            <strong>{{ formatDateTime(selectedAppointment.scheduledAt) }}</strong>
+          </div>
+          <div>
+            <span>Status</span>
+            <strong>{{ selectedAppointment.status }}</strong>
+          </div>
+          <div>
+            <span>Linked Warning</span>
+            <strong>{{ selectedAppointment.earlyWarningSubjectCode || 'None' }}</strong>
+          </div>
+        </div>
+
+        <div class="description-box">
+          <span>Purpose</span>
+          <p>{{ selectedAppointment.purpose }}</p>
+        </div>
+
+        <div class="response-box">
+          <span>Instructor / Adviser Notes</span>
+          <p v-if="selectedAppointment.notes">{{ selectedAppointment.notes }}</p>
+          <p v-else class="no-response">No notes added yet.</p>
+        </div>
+
+        <div class="modal-actions">
+          <button
+            type="button"
+            class="primary-button"
+            @click="selectedAppointment = null"
+          >
+            Close
+          </button>
+        </div>
+      </section>
     </div>
   </div>
 </template>
@@ -466,6 +906,12 @@ watch(actions, saveActions, { deep: true })
   gap: 15px;
 }
 
+.heading-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .page-heading h1 {
   margin: 0;
   font-size: 25px;
@@ -473,7 +919,6 @@ watch(actions, saveActions, { deep: true })
 }
 
 .page-heading p,
-.section-heading p,
 .modal-heading p {
   margin: 6px 0 0;
   color: var(--muted);
@@ -481,20 +926,26 @@ watch(actions, saveActions, { deep: true })
 }
 
 .primary-button,
+.secondary-action-button,
 .secondary-button,
 .cancel-button,
 .view-button {
-  border: 1px solid #3478F6;
+  border: 1px solid var(--primary);
   border-radius: 4px;
   padding: 9px 13px;
   font-size: 12px;
   font-weight: 600;
-  cursor: pointer;
 }
 
 .primary-button {
-  background: #3478F6;
-  color: white;
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.secondary-action-button {
+  background: var(--pale-blue);
+  color: var(--sidebar);
+  border-color: var(--border);
 }
 
 .secondary-button {
@@ -503,13 +954,59 @@ watch(actions, saveActions, { deep: true })
   border-color: var(--border);
 }
 
+.primary-button:disabled,
+.cancel-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.feedback-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.error-banner {
+  background: #fee2e2;
+  border: 1px solid #fecaca;
+  color: #b42318;
+}
+
+.success-banner {
+  background: #ecfdf3;
+  border: 1px solid #a7d7b5;
+  color: #14532d;
+}
+
+.retry-button {
+  padding: 6px 12px;
+  border: 1px solid #b42318;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #b42318;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dismiss-button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 18px;
+  line-height: 1;
+}
+
 .warning-banner {
   display: flex;
   align-items: flex-start;
   gap: 14px;
   padding: 18px;
-  background: #FFF8E8;
-  border: 1px solid #F2D69B;
+  background: #fff8e8;
+  border: 1px solid #f2d69b;
   border-radius: 4px;
 }
 
@@ -521,20 +1018,20 @@ watch(actions, saveActions, { deep: true })
   width: 27px;
   height: 27px;
   border-radius: 50%;
-  background: #FDE7B0;
-  color: #854D0E;
+  background: #fde7b0;
+  color: #854d0e;
   font-weight: 700;
 }
 
 .warning-banner h3 {
   margin: 0 0 5px;
-  color: #854D0E;
+  color: #854d0e;
   font-size: 14px;
 }
 
 .warning-banner p {
   margin: 0;
-  color: #78551D;
+  color: #78551d;
   font-size: 12px;
   line-height: 1.6;
 }
@@ -547,7 +1044,6 @@ watch(actions, saveActions, { deep: true })
 
 .summary-card,
 .content-card,
-.guidance-card,
 .modal-card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -578,12 +1074,15 @@ watch(actions, saveActions, { deep: true })
   font-size: 11px;
 }
 
-.pending-text { color: #B42318; }
-.review-text { color: #A16207; }
-.completed-text { color: #14532D; }
+.pending-text {
+  color: #b42318;
+}
 
-.content-card,
-.guidance-card {
+.completed-text {
+  color: #14532d;
+}
+
+.content-card {
   padding: 20px;
 }
 
@@ -591,10 +1090,26 @@ watch(actions, saveActions, { deep: true })
   margin-bottom: 18px;
 }
 
-.section-heading h2,
-.guidance-card h2 {
-  margin: 0;
-  font-size: 17px;
+.tab-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tab-button {
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--background);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tab-button.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
 }
 
 .record-count {
@@ -626,7 +1141,7 @@ textarea {
 input:focus,
 select:focus,
 textarea:focus {
-  border-color: #3478F6;
+  border-color: var(--primary);
 }
 
 .table-wrapper {
@@ -636,7 +1151,7 @@ textarea:focus {
 
 table {
   width: 100%;
-  min-width: 700px;
+  min-width: 720px;
   border-collapse: collapse;
   text-align: left;
 }
@@ -654,10 +1169,25 @@ td {
   padding: 14px 12px;
   border-bottom: 1px solid var(--border);
   font-size: 12px;
+  vertical-align: middle;
 }
 
 .action-name {
   font-weight: 600;
+}
+
+.sub-line {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.purpose-cell {
+  max-width: 280px;
+  white-space: normal;
+  line-height: 1.45;
 }
 
 .status-badge {
@@ -670,23 +1200,21 @@ td {
 }
 
 .status-badge.pending {
-  background: #FEE4E2;
-  color: #B42318;
+  background: #fef3c7;
+  color: #92400e;
 }
 
-.status-badge.under-review {
-  background: #FEF3C7;
-  color: #92400E;
+.status-badge.approved,
+.status-badge.confirmed,
+.status-badge.completed {
+  background: #dcfce7;
+  color: #14532d;
 }
 
-.status-badge.approved {
-  background: #DCFCE7;
-  color: #14532D;
-}
-
-.status-badge.declined {
-  background: #F1F5F9;
-  color: #475569;
+.status-badge.rejected,
+.status-badge.cancelled {
+  background: #fee4e2;
+  color: #b42318;
 }
 
 .row-actions {
@@ -696,55 +1224,21 @@ td {
 }
 
 .view-button {
-  background: #EDF4FF;
-  color: #245FC5;
+  background: #edf4ff;
+  color: #245fc5;
 }
 
 .cancel-button {
   background: var(--surface);
-  color: #B42318;
-  border-color: #FECACA;
+  color: #b42318;
+  border-color: #fecaca;
 }
 
 .empty-state {
   padding: 30px;
   text-align: center;
   color: var(--muted);
-}
-
-.guidance-card h2 {
-  margin-bottom: 18px;
-}
-
-.guidance-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 18px;
-}
-
-.guidance-grid > div {
-  padding: 16px;
-  background: var(--background);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-}
-
-.step-number {
-  color: #3478F6;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.guidance-grid h3 {
-  margin: 9px 0 6px;
   font-size: 13px;
-}
-
-.guidance-grid p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.6;
 }
 
 .modal-overlay {
@@ -768,7 +1262,7 @@ td {
 }
 
 .modal-heading {
-  margin-bottom: 22px;
+  margin-bottom: 20px;
 }
 
 .modal-heading h2 {
@@ -781,14 +1275,13 @@ td {
   background: transparent;
   color: var(--muted);
   font-size: 26px;
-  cursor: pointer;
 }
 
 .form-group {
   display: flex;
   flex-direction: column;
   gap: 7px;
-  margin-bottom: 17px;
+  margin-bottom: 16px;
 }
 
 .form-group label {
@@ -796,17 +1289,17 @@ td {
   font-weight: 600;
 }
 
+.field-hint {
+  color: var(--muted);
+  font-size: 11px;
+}
+
 textarea {
   resize: vertical;
 }
 
-.form-error {
-  color: #B42318;
-  font-size: 12px;
-}
-
 .error-message {
-  color: #B42318;
+  color: #b42318;
   font-size: 12px;
 }
 
@@ -830,7 +1323,7 @@ textarea {
 .detail-list div {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .detail-list strong {
@@ -839,7 +1332,7 @@ textarea {
 
 .description-box,
 .response-box {
-  margin-top: 18px;
+  margin-top: 16px;
   padding: 15px;
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -849,73 +1342,43 @@ textarea {
 .response-box p {
   margin: 8px 0 0;
   font-size: 12px;
-  line-height: 1.7;
+  line-height: 1.6;
 }
 
 .response-box {
   background: var(--background);
 }
 
-.no-response {
-  color: var(--muted);
+.attachment-line a {
+  color: var(--primary);
+  word-break: break-all;
 }
 
-.success-notice {
-  position: fixed;
-  right: 24px;
-  bottom: 24px;
-  z-index: 110;
-  padding: 14px 18px;
-  border: 1px solid #A7D7B5;
-  border-radius: 4px;
-  background: #ECFDF3;
-  color: #14532D;
-  font-size: 13px;
+.no-response {
+  color: var(--muted);
 }
 
 @media (max-width: 900px) {
   .summary-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-
-  .guidance-grid {
-    grid-template-columns: 1fr;
-  }
 }
 
 @media (max-width: 600px) {
-  .page-heading {
+  .page-heading,
+  .section-heading {
     align-items: flex-start;
     flex-direction: column;
   }
 
-  .page-heading h1 {
-    font-size: 21px;
-  }
-
-  .summary-grid {
-    gap: 10px;
-  }
-
-  .summary-card {
-    padding: 14px;
-  }
-
-  .content-card,
-  .guidance-card {
-    padding: 14px;
-  }
-
-  .filters {
-    grid-template-columns: 1fr;
-  }
-
+  .filters,
   .detail-list {
     grid-template-columns: 1fr;
   }
 
+  .content-card,
   .modal-card {
-    padding: 17px;
+    padding: 16px;
   }
 }
 </style>

@@ -17,11 +17,11 @@ definePageMeta({
 })
 
 const { get, post, patch } = useApi()
+const { defaultCalendarDate, getDefaultMonthStartDate } = useDefaultDates()
 const { setActiveWarningsCount } = useTeacherProfile()
 
-// Default month to 2026-09 (seeded term month)
-const currentDate = ref(new Date(2026, 8, 1))
-const selectedDate = ref('2026-09-09')
+const currentDate = ref(getDefaultMonthStartDate())
+const selectedDate = ref(defaultCalendarDate)
 
 const subjects = ref<AssignedSubjectItem[]>([])
 const selectedSubjectId = ref<number | null>(null)

@@ -13,15 +13,25 @@ import {
   CalendarSessionsQueryDto,
   CancelledClassesQueryDto,
 } from './dto/calendar-query.dto.js';
+import {
+  AllSessionsQueryDto,
+  CreateSessionDto,
+  UpdateSessionDto,
+} from './dto/manage-session.dto.js';
 import { MarkNoClassDto } from './dto/mark-no-class.dto.js';
 import {
+  AllClassSessionsResponse,
   CalendarDisplayStatus,
   CalendarSessionItem,
   CalendarSessionsResponse,
   CancelledClassesResponse,
   CancelledClassItem,
+  CreateSessionResponse,
+  ManagedClassSessionItem,
+  ManagedSessionDisplayStatus,
   MarkNoClassResponse,
   RestoreSessionResponse,
+  UpdateSessionResponse,
 } from './interfaces/calendar-response.interface.js';
 
 @Injectable()
@@ -49,6 +59,24 @@ export class TeacherCalendarService {
 
   private formatDateOnly(date: Date): string {
     return date.toISOString().slice(0, 10);
+  }
+
+  private formatTimeOnly(date: Date | null): string | null {
+    if (!date) return null;
+    return date.toISOString().slice(11, 16);
+  }
+
+  private parseTimeOnly(timeStr: string): Date {
+    const [hours, minutes] = timeStr.split(':').map(Number);
+    return new Date(Date.UTC(1970, 0, 1, hours, minutes, 0));
+  }
+
+  private toManagedDisplayStatus(
+    status: SessionStatus,
+  ): ManagedSessionDisplayStatus {
+    if (status === SessionStatus.held) return 'Held';
+    if (status === SessionStatus.no_class) return 'No Class';
+    return 'Scheduled';
   }
 
   private getCurrentMonthString(): string {
@@ -158,8 +186,8 @@ export class TeacherCalendarService {
       mappedSessions.push({
         sessionId: session.id,
         date: dateStr,
-        startTime: null,
-        endTime: null,
+        startTime: this.formatTimeOnly(session.startTime),
+        endTime: this.formatTimeOnly(session.endTime),
         sessionStatus: session.status,
         displayStatus,
         recordedCount,
@@ -452,6 +480,348 @@ export class TeacherCalendarService {
 
       throw new InternalServerErrorException(
         'Unable to restore class session at this time. Please try again.',
+      );
+    }
+  }
+
+  async getAllSessions(
+    facultyId: number,
+    query: AllSessionsQueryDto,
+  ): Promise<AllClassSessionsResponse> {
+    if (query.subjectId !== undefined) {
+      await this.verifySubjectOwnership(facultyId, query.subjectId);
+    }
+
+    const dateRange = query.month
+      ? this.getMonthDateRange(query.month)
+      : undefined;
+
+    const sessions = await this.prisma.classSession.findMany({
+      where: {
+        ...(query.subjectId !== undefined
+          ? { subjectId: query.subjectId }
+          : { subject: { facultyId } }),
+        ...(dateRange
+          ? {
+              sessionDate: {
+                gte: dateRange.start,
+                lt: dateRange.end,
+              },
+            }
+          : {}),
+        ...(query.status ? { status: query.status as SessionStatus } : {}),
+      },
+      include: {
+        subject: {
+          select: {
+            id: true,
+            subjectCode: true,
+            subjectName: true,
+            section: true,
+            schedule: true,
+            room: true,
+          },
+        },
+        _count: {
+          select: { attendanceRecords: true },
+        },
+      },
+      orderBy: [{ sessionDate: 'asc' }, { subject: { subjectCode: 'asc' } }],
+    });
+
+    let scheduledSessions = 0;
+    let heldSessions = 0;
+    let noClassSessions = 0;
+
+    const mapped: ManagedClassSessionItem[] = sessions.map((session) => {
+      if (session.status === SessionStatus.held) heldSessions++;
+      else if (session.status === SessionStatus.no_class) noClassSessions++;
+      else scheduledSessions++;
+
+      return {
+        sessionId: session.id,
+        subjectId: session.subject.id,
+        subjectCode: session.subject.subjectCode,
+        subjectName: session.subject.subjectName,
+        section: session.subject.section,
+        schedule: session.subject.schedule,
+        room: session.subject.room,
+        date: this.formatDateOnly(session.sessionDate),
+        startTime: this.formatTimeOnly(session.startTime),
+        endTime: this.formatTimeOnly(session.endTime),
+        sessionStatus: session.status,
+        displayStatus: this.toManagedDisplayStatus(session.status),
+        cancellationReason: session.cancellationReason,
+        isLocked: session.isAttendanceLocked,
+        recordedCount: session._count.attendanceRecords,
+      };
+    });
+
+    return {
+      filters: {
+        subjectId: query.subjectId ?? null,
+        month: query.month ?? null,
+        status: query.status ?? null,
+      },
+      summary: {
+        totalSessions: mapped.length,
+        scheduledSessions,
+        heldSessions,
+        noClassSessions,
+      },
+      sessions: mapped,
+    };
+  }
+
+  async createSession(
+    facultyId: number,
+    dto: CreateSessionDto,
+  ): Promise<CreateSessionResponse> {
+    const subject = await this.verifySubjectOwnership(facultyId, dto.subjectId);
+    const targetDate = this.parseDateOnly(dto.sessionDate);
+
+    if (dto.startTime && dto.endTime && dto.startTime >= dto.endTime) {
+      throw new BadRequestException('endTime must be later than startTime.');
+    }
+
+    const existing = await this.prisma.classSession.findUnique({
+      where: {
+        subjectId_sessionDate: {
+          subjectId: subject.id,
+          sessionDate: targetDate,
+        },
+      },
+    });
+
+    if (existing) {
+      throw new ConflictException(
+        `A class session already exists for ${subject.subjectCode} on ${dto.sessionDate}.`,
+      );
+    }
+
+    const created = await this.prisma.classSession.create({
+      data: {
+        subjectId: subject.id,
+        sessionDate: targetDate,
+        startTime: dto.startTime ? this.parseTimeOnly(dto.startTime) : null,
+        endTime: dto.endTime ? this.parseTimeOnly(dto.endTime) : null,
+        status: SessionStatus.scheduled,
+      },
+    });
+
+    return {
+      success: true,
+      message: 'Class session created successfully.',
+      data: {
+        sessionId: created.id,
+        subjectId: subject.id,
+        subjectCode: subject.subjectCode,
+        subjectName: subject.subjectName,
+        section: subject.section,
+        schedule: subject.schedule,
+        room: subject.room,
+        date: this.formatDateOnly(created.sessionDate),
+        startTime: this.formatTimeOnly(created.startTime),
+        endTime: this.formatTimeOnly(created.endTime),
+        sessionStatus: created.status,
+        displayStatus: this.toManagedDisplayStatus(created.status),
+        cancellationReason: created.cancellationReason,
+        isLocked: created.isAttendanceLocked,
+        recordedCount: 0,
+      },
+    };
+  }
+
+  async updateSession(
+    facultyId: number,
+    sessionId: number,
+    dto: UpdateSessionDto,
+  ): Promise<UpdateSessionResponse> {
+    if (
+      dto.sessionDate === undefined &&
+      dto.startTime === undefined &&
+      dto.endTime === undefined &&
+      dto.room === undefined
+    ) {
+      throw new BadRequestException(
+        'Provide at least one field to update: sessionDate, startTime, endTime, or room.',
+      );
+    }
+
+    const existing = await this.prisma.classSession.findUnique({
+      where: { id: sessionId },
+      include: {
+        subject: {
+          select: {
+            id: true,
+            facultyId: true,
+            subjectCode: true,
+            subjectName: true,
+            section: true,
+            schedule: true,
+            room: true,
+          },
+        },
+        _count: {
+          select: { attendanceRecords: true },
+        },
+      },
+    });
+
+    if (!existing) {
+      throw new NotFoundException('Class session was not found.');
+    }
+
+    if (existing.subject.facultyId !== facultyId) {
+      throw new ForbiddenException(
+        'You are not authorized to reschedule this class session.',
+      );
+    }
+
+    if (existing.isAttendanceLocked) {
+      throw new ConflictException(
+        'Cannot reschedule this class session because attendance is locked.',
+      );
+    }
+
+    if (existing.status === SessionStatus.no_class) {
+      throw new BadRequestException(
+        'Restore this No Class session before changing its schedule.',
+      );
+    }
+
+    const nextDate = dto.sessionDate
+      ? this.parseDateOnly(dto.sessionDate)
+      : existing.sessionDate;
+    const currentDateStr = this.formatDateOnly(existing.sessionDate);
+    const nextDateStr = this.formatDateOnly(nextDate);
+    const dateChanged = nextDateStr !== currentDateStr;
+
+    if (dateChanged) {
+      const collision = await this.prisma.classSession.findUnique({
+        where: {
+          subjectId_sessionDate: {
+            subjectId: existing.subjectId,
+            sessionDate: nextDate,
+          },
+        },
+      });
+
+      if (collision && collision.id !== existing.id) {
+        throw new ConflictException(
+          `Another class session already exists for ${existing.subject.subjectCode} on ${nextDateStr}.`,
+        );
+      }
+    }
+
+    const effectiveStart =
+      dto.startTime !== undefined
+        ? dto.startTime
+        : this.formatTimeOnly(existing.startTime);
+    const effectiveEnd =
+      dto.endTime !== undefined
+        ? dto.endTime
+        : this.formatTimeOnly(existing.endTime);
+
+    if (effectiveStart && effectiveEnd && effectiveStart >= effectiveEnd) {
+      throw new BadRequestException('endTime must be later than startTime.');
+    }
+
+    const roomUpdatedOnSubject =
+      dto.room !== undefined && dto.room !== existing.subject.room;
+
+    try {
+      const result = await this.prisma.$transaction(async (tx) => {
+        const updatedSession = await tx.classSession.update({
+          where: { id: existing.id },
+          data: {
+            ...(dateChanged ? { sessionDate: nextDate } : {}),
+            ...(dto.startTime !== undefined
+              ? {
+                  startTime: dto.startTime
+                    ? this.parseTimeOnly(dto.startTime)
+                    : null,
+                }
+              : {}),
+            ...(dto.endTime !== undefined
+              ? {
+                  endTime: dto.endTime
+                    ? this.parseTimeOnly(dto.endTime)
+                    : null,
+                }
+              : {}),
+          },
+        });
+
+        let latestRoom = existing.subject.room;
+        if (dto.room !== undefined) {
+          const updatedSubject = await tx.subject.update({
+            where: { id: existing.subjectId },
+            data: { room: dto.room },
+            select: { room: true },
+          });
+          latestRoom = updatedSubject.room;
+        }
+
+        let earlyWarningsSynced = false;
+        if (dateChanged && existing._count.attendanceRecords > 0) {
+          const enrollments = await tx.enrollment.findMany({
+            where: { subjectId: existing.subjectId },
+            select: { id: true },
+          });
+
+          for (const enrollment of enrollments) {
+            await this.teacherDashboardService.syncEarlyWarningForEnrollment(
+              tx,
+              enrollment.id,
+            );
+          }
+
+          earlyWarningsSynced = enrollments.length > 0;
+        }
+
+        return { updatedSession, latestRoom, earlyWarningsSynced };
+      });
+
+      return {
+        success: true,
+        message: roomUpdatedOnSubject
+          ? 'Class session updated. Subject default room was also updated across this subject.'
+          : 'Class session schedule updated successfully.',
+        roomUpdatedOnSubject,
+        earlyWarningsSynced: result.earlyWarningsSynced,
+        data: {
+          sessionId: result.updatedSession.id,
+          subjectId: existing.subject.id,
+          subjectCode: existing.subject.subjectCode,
+          subjectName: existing.subject.subjectName,
+          section: existing.subject.section,
+          schedule: existing.subject.schedule,
+          room: result.latestRoom,
+          date: this.formatDateOnly(result.updatedSession.sessionDate),
+          startTime: this.formatTimeOnly(result.updatedSession.startTime),
+          endTime: this.formatTimeOnly(result.updatedSession.endTime),
+          sessionStatus: result.updatedSession.status,
+          displayStatus: this.toManagedDisplayStatus(
+            result.updatedSession.status,
+          ),
+          cancellationReason: result.updatedSession.cancellationReason,
+          isLocked: result.updatedSession.isAttendanceLocked,
+          recordedCount: existing._count.attendanceRecords,
+        },
+      };
+    } catch (error) {
+      if (
+        error instanceof BadRequestException ||
+        error instanceof ConflictException ||
+        error instanceof ForbiddenException ||
+        error instanceof NotFoundException
+      ) {
+        throw error;
+      }
+
+      throw new InternalServerErrorException(
+        'Unable to update class session at this time. Please try again.',
       );
     }
   }

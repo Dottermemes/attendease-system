@@ -13,11 +13,12 @@ definePageMeta({
 })
 
 const { get } = useApi()
+const { defaultMonth } = useDefaultDates()
 const { setStudentProfile } = useStudentProfile()
 
 const selectedSubjectId = ref<string>('all')
 const selectedStatus = ref<'All Statuses' | StudentAttendanceDisplayStatus>('All Statuses')
-const selectedMonth = ref('2026-09')
+const selectedMonth = ref(defaultMonth)
 const currentPage = ref(1)
 
 const subjects = ref<StudentEnrolledSubjectItem[]>([])

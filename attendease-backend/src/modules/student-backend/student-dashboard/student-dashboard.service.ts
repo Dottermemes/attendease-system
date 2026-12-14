@@ -213,7 +213,7 @@ export class StudentDashboardService {
       facultyIds.length > 0
         ? this.prisma.user.findMany({
             where: { id: { in: facultyIds } },
-            select: { id: true, fullName: true },
+            select: { id: true, fullName: true, email: true, role: true },
           })
         : Promise.resolve([]),
       enrollmentIds.length > 0
@@ -247,8 +247,14 @@ export class StudentDashboardService {
         : Promise.resolve([]),
     ]);
 
-    const facultyNameById = new Map<number, string>(
-      facultyUsers.map((u) => [u.id, u.fullName]),
+    const facultyById = new Map<
+      number,
+      { fullName: string; email: string; role: string }
+    >(
+      facultyUsers.map((u) => [
+        u.id,
+        { fullName: u.fullName, email: u.email, role: u.role },
+      ]),
     );
 
     const openWarningByEnrollmentId = new Map<
@@ -282,8 +288,8 @@ export class StudentDashboardService {
 
     for (const enrollment of enrollments) {
       const subject = enrollment.subject;
-      const facultyName =
-        facultyNameById.get(subject.facultyId) ?? 'Assigned Faculty';
+      const facultyInfo = facultyById.get(subject.facultyId);
+      const facultyName = facultyInfo?.fullName ?? 'Assigned Faculty';
 
       const existingContact = contactMap.get(subject.facultyId);
       if (existingContact) {
@@ -292,6 +298,8 @@ export class StudentDashboardService {
         contactMap.set(subject.facultyId, {
           facultyId: subject.facultyId,
           fullName: facultyName,
+          email: facultyInfo?.email ?? '',
+          role: facultyInfo?.role ?? 'faculty',
           subjects: [subject.subjectCode],
         });
       }
@@ -508,6 +516,10 @@ export class StudentDashboardService {
     return {
       asOfDate: getTodayManilaDateString(),
       generatedAt: new Date().toISOString(),
+      academicTerm: {
+        semester: enrollments[0]?.semester ?? null,
+        academicYear: enrollments[0]?.academicYear ?? null,
+      },
       student: {
         id: student.id,
         fullName: student.fullName,

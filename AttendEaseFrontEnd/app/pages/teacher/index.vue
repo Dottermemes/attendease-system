@@ -18,9 +18,10 @@ definePageMeta({
 })
 
 const { get } = useApi()
+const { defaultDate } = useDefaultDates()
 const { setTeacherInfo, setActiveWarningsCount } = useTeacherProfile()
 
-const selectedDate = ref('2026-09-16')
+const selectedDate = ref(defaultDate)
 const overview = ref<DashboardOverviewResponse | null>(null)
 const subjects = ref<AssignedSubjectItem[]>([])
 const earlyWarnings = ref<EarlyWarningItem[]>([])
@@ -69,7 +70,11 @@ async function loadDashboard() {
     cancelledData.value = cancelledRes
     academicTerm.value = teachingLoadRes.academicTerm
 
-    setTeacherInfo(teachingLoadRes.teacher)
+    setTeacherInfo(teachingLoadRes.teacher, {
+      semester: teachingLoadRes.academicTerm.semester,
+      academicYear: teachingLoadRes.academicTerm.academicYear,
+      sections: teachingLoadRes.summary.sections,
+    })
     setActiveWarningsCount(registerWarningsRes.summary.activeWarnings)
   } catch (error: unknown) {
     errorMessage.value =

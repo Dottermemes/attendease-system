@@ -89,12 +89,18 @@ export interface StudentSubjectOverviewItem {
 export interface StudentDashboardContact {
   facultyId: number;
   fullName: string;
+  email: string;
+  role: string;
   subjects: string[];
 }
 
 export interface StudentDashboardOverviewResponse {
   asOfDate: string;
   generatedAt: string;
+  academicTerm: {
+    semester: string | null;
+    academicYear: string | null;
+  };
   student: {
     id: number;
     fullName: string;

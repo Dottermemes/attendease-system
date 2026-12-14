@@ -3,17 +3,30 @@ export interface TeacherProfileState {
   fullName: string
   role: string
   activeWarningsCount: number
+  semester?: string | null
+  academicYear?: string | null
+  sections?: string[]
 }
 
 export function useTeacherProfile() {
   const profile = useState<TeacherProfileState | null>('teacher-profile', () => null)
 
-  function setTeacherInfo(info: { id: number; fullName: string; role: string }) {
+  function setTeacherInfo(
+    info: { id: number; fullName: string; role: string },
+    extra?: {
+      semester?: string | null
+      academicYear?: string | null
+      sections?: string[]
+    },
+  ) {
     profile.value = {
       id: info.id,
       fullName: info.fullName,
       role: info.role,
       activeWarningsCount: profile.value?.activeWarningsCount ?? 0,
+      semester: extra?.semester ?? profile.value?.semester ?? null,
+      academicYear: extra?.academicYear ?? profile.value?.academicYear ?? null,
+      sections: extra?.sections ?? profile.value?.sections ?? [],
     }
   }
 
@@ -33,9 +46,14 @@ export function useTeacherProfile() {
     }
   }
 
+  function clearTeacherProfile() {
+    profile.value = null
+  }
+
   return {
     profile,
     setTeacherInfo,
     setActiveWarningsCount,
+    clearTeacherProfile,
   }
 }

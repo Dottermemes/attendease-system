@@ -1,39 +1,47 @@
 type ApiFetchOptions = Omit<NonNullable<Parameters<typeof $fetch>[1]>, 'baseURL'>
 
+function getHttpStatus(error: unknown): number | undefined {
+  if (!error || typeof error !== 'object') return undefined
+  const errObj = error as {
+    response?: { status?: number }
+    statusCode?: number
+    status?: number
+  }
+  return errObj.response?.status ?? errObj.statusCode ?? errObj.status
+}
+
 export function useApi() {
   const config = useRuntimeConfig()
   const apiBase = config.public.apiBase
-  const devStudentToken = config.public.devStudentToken
-  const devTeacherToken = config.public.devTeacherToken
+  const route = useRoute()
+  const { token, clearSession } = useAuth()
 
-  function resolveDevToken(path: string): string | undefined {
-    const normalized = path.startsWith('/') ? path : `/${path}`
-
-    if (normalized === '/student' || normalized.startsWith('/student/')) {
-      return devStudentToken || undefined
-    }
-
-    if (normalized === '/teacher' || normalized.startsWith('/teacher/')) {
-      return devTeacherToken || undefined
-    }
-
-    return undefined
-  }
-
-  function apiFetch<T>(path: string, options: ApiFetchOptions = {}): Promise<T> {
+  async function apiFetch<T>(
+    path: string,
+    options: ApiFetchOptions = {},
+  ): Promise<T> {
     const normalizedPath = path.startsWith('/') ? path : `/${path}`
-    const token = resolveDevToken(normalizedPath)
 
     const headers = new Headers(options.headers as HeadersInit | undefined)
-    if (token && !headers.has('Authorization')) {
-      headers.set('Authorization', `Bearer ${token}`)
+    if (token.value && !headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${token.value}`)
     }
 
-    return $fetch<T>(normalizedPath, {
-      ...options,
-      baseURL: apiBase,
-      headers,
-    }) as Promise<T>
+    try {
+      return (await $fetch<T>(normalizedPath, {
+        ...options,
+        baseURL: apiBase,
+        headers,
+      })) as T
+    } catch (error: unknown) {
+      if (getHttpStatus(error) === 401 && normalizedPath !== '/auth/login') {
+        clearSession()
+        if (route.path !== '/login') {
+          await navigateTo('/login')
+        }
+      }
+      throw error
+    }
   }
 
   return {

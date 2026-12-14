@@ -131,11 +131,11 @@ async function main() {
   });
 
   const ite12 = await prisma.subject.upsert({
-    where: { subjectCode: 'ITE 12' },
+    where: { subjectCode: 'IT 104' },
     update: {},
     create: {
       facultyId: profElena.id,
-      subjectCode: 'ITE 12',
+      subjectCode: 'IT 104',
       subjectName: 'Networking',
       section: 'BSIT 2A',
       schedule: 'Mon / Wed · 1:00–2:30 PM',
@@ -144,11 +144,11 @@ async function main() {
   });
 
   const ite15 = await prisma.subject.upsert({
-    where: { subjectCode: 'ITE 15' },
+    where: { subjectCode: 'CSC 104' },
     update: {},
     create: {
       facultyId: profElena.id,
-      subjectCode: 'ITE 15',
+      subjectCode: 'CSC 104',
       subjectName: 'OOP',
       section: 'BSIT 2A',
       schedule: 'Tue / Thu · 1:00–2:30 PM',

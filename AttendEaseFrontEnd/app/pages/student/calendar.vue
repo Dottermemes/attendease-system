@@ -13,11 +13,11 @@ definePageMeta({
 })
 
 const { get } = useApi()
+const { defaultCalendarDate, getDefaultMonthStartDate } = useDefaultDates()
 const { setStudentProfile } = useStudentProfile()
 
-// Default month to 2026-09 (seeded term month)
-const currentMonth = ref(new Date(2026, 8, 1))
-const selectedDate = ref('2026-09-09')
+const currentMonth = ref(getDefaultMonthStartDate())
+const selectedDate = ref(defaultCalendarDate)
 const selectedSubjectId = ref<number | null>(null)
 
 const subjects = ref<StudentCalendarSubjectItem[]>([])

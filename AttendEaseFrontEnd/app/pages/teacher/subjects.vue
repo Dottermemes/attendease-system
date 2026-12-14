@@ -14,6 +14,7 @@ definePageMeta({
 })
 
 const { get, patch } = useApi()
+const { defaultMonth } = useDefaultDates()
 const { setTeacherInfo } = useTeacherProfile()
 
 const searchQuery = ref('')
@@ -110,7 +111,11 @@ async function loadTeachingLoad() {
   try {
     const data = await get<TeachingLoadResponse>('/teacher/subjects')
     teachingLoad.value = data
-    setTeacherInfo(data.teacher)
+    setTeacherInfo(data.teacher, {
+      semester: data.academicTerm.semester,
+      academicYear: data.academicTerm.academicYear,
+      sections: data.summary.sections,
+    })
   } catch (error: unknown) {
     errorMessage.value =
       error instanceof Error
@@ -133,7 +138,7 @@ async function openStudentsModal(subject: TeachingLoadItem) {
     const [studentsRes, detailsRes] = await Promise.all([
       get<SubjectStudentsResponse>(`/teacher/subjects/${subject.id}/students`),
       get<SubjectDetailsResponse>(`/teacher/subjects/${subject.id}`, {
-        month: '2026-09',
+        month: defaultMonth,
       }),
     ])
     subjectStudents.value = Array.isArray(studentsRes?.students)

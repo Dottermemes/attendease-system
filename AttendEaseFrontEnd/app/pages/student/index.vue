@@ -14,9 +14,10 @@ definePageMeta({
 })
 
 const { get } = useApi()
+const { defaultMonth } = useDefaultDates()
 const { setStudentProfile } = useStudentProfile()
 
-const selectedMonth = ref('2026-09')
+const selectedMonth = ref(defaultMonth)
 const overview = ref<StudentDashboardOverviewResponse | null>(null)
 const recentEntries = ref<StudentAttendanceEntry[]>([])
 const loading = ref(true)
@@ -42,7 +43,7 @@ async function loadDashboard() {
     recentEntries.value = Array.isArray(attendanceData?.entries)
       ? attendanceData.entries
       : []
-    setStudentProfile(overviewData.student)
+    setStudentProfile(overviewData.student, overviewData.academicTerm)
   } catch (error: unknown) {
     errorMessage.value =
       error instanceof Error
@@ -108,6 +109,11 @@ const contacts = computed(() =>
     ? overview.value.guidance.contacts
     : [],
 )
+const termLabel = computed(() => {
+  const sem = overview.value?.academicTerm?.semester || '1st Semester'
+  const ay = overview.value?.academicTerm?.academicYear || '2026–2027'
+  return `${sem} ${ay}`
+})
 
 function getStandingClass(standing: StudentStandingLabel) {
   switch (standing) {
@@ -165,7 +171,7 @@ onMounted(() => {
         />
 
         <span class="semester-label">
-          1st Semester 2026–2027
+          {{ termLabel }}
         </span>
       </div>
     </section>
@@ -354,9 +360,17 @@ onMounted(() => {
           <div class="action-details">
             <h3>{{ contact.fullName }}</h3>
             <p>{{ contact.subjects.join(', ') }}</p>
+            <p v-if="contact.email" class="contact-email">
+              <a :href="`mailto:${contact.email}`">{{ contact.email }}</a>
+            </p>
           </div>
 
-          <span class="class-status">Instructor</span>
+          <span
+            class="class-status"
+            :class="{ 'adviser-badge': contact.role === 'adviser' }"
+          >
+            {{ contact.role === 'adviser' ? 'Class Adviser' : 'Instructor' }}
+          </span>
         </div>
       </div>
     </section>
@@ -543,6 +557,21 @@ onMounted(() => {
 .class-status {
   background: var(--pale-blue);
   color: var(--primary);
+}
+
+.class-status.adviser-badge {
+  background: #dcfce7;
+  color: #14532d;
+}
+
+.contact-email a {
+  color: var(--primary);
+  text-decoration: none;
+  font-size: 12px;
+}
+
+.contact-email a:hover {
+  text-decoration: underline;
 }
 
 .warning-status.high-risk {

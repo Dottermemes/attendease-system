@@ -35,11 +35,12 @@ interface StudentAttendanceRow {
 }
 
 const { get, post, patch } = useApi()
+const { defaultDate } = useDefaultDates()
 const { setActiveWarningsCount } = useTeacherProfile()
 
 const subjects = ref<AssignedSubjectItem[]>([])
 const selectedSubjectId = ref<number | null>(null)
-const selectedDate = ref('2026-09-16')
+const selectedDate = ref(defaultDate)
 
 const students = ref<StudentAttendanceRow[]>([])
 const classStatus = ref<ClassStatusResponse | null>(null)

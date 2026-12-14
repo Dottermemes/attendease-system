@@ -20,6 +20,11 @@ import {
   CalendarSessionsQueryDto,
   CancelledClassesQueryDto,
 } from './dto/calendar-query.dto.js';
+import {
+  AllSessionsQueryDto,
+  CreateSessionDto,
+  UpdateSessionDto,
+} from './dto/manage-session.dto.js';
 import { MarkNoClassDto } from './dto/mark-no-class.dto.js';
 import { TeacherCalendarService } from './teacher-calendar.service.js';
 
@@ -42,6 +47,32 @@ export class TeacherCalendarController {
     @Query() query: CalendarSessionsQueryDto,
   ) {
     return this.teacherCalendarService.getCalendarSessions(facultyId, query);
+  }
+
+  @Get('all-sessions')
+  getAllSessions(
+    @CurrentUser('userId') facultyId: number,
+    @Query() query: AllSessionsQueryDto,
+  ) {
+    return this.teacherCalendarService.getAllSessions(facultyId, query);
+  }
+
+  @Post('sessions')
+  @HttpCode(HttpStatus.CREATED)
+  createSession(
+    @CurrentUser('userId') facultyId: number,
+    @Body() dto: CreateSessionDto,
+  ) {
+    return this.teacherCalendarService.createSession(facultyId, dto);
+  }
+
+  @Patch('sessions/:sessionId')
+  updateSession(
+    @CurrentUser('userId') facultyId: number,
+    @Param('sessionId', ParseIntPipe) sessionId: number,
+    @Body() dto: UpdateSessionDto,
+  ) {
+    return this.teacherCalendarService.updateSession(facultyId, sessionId, dto);
   }
 
   @Get('cancelled')
