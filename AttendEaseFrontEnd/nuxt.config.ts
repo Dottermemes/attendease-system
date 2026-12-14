@@ -8,9 +8,9 @@ export default defineNuxtConfig({
   runtimeConfig: {
     public: {
       apiBase: 'http://localhost:3001/api',
-      defaultMonth: '2026-09',
-      defaultDate: '2026-09-16',
-      defaultCalendarDate: '2026-09-09',
+      defaultMonth: 'today',
+      defaultDate: 'today',
+      defaultCalendarDate: 'today',
     },
   },
 
