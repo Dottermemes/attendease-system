@@ -191,6 +191,21 @@ export interface BulkAttendanceUpdateResponse {
   }
 }
 
+export interface LockSessionResponse {
+  success: true
+  message: string
+  data: {
+    sessionId: number
+    subjectId: number
+    subjectCode: string
+    subjectName: string
+    classDate: string
+    sessionStatus: 'scheduled' | 'held' | 'no_class'
+    isLocked: boolean
+    recordedCount: number
+  }
+}
+
 // Teacher Subjects Response Interfaces
 export interface TeachingLoadItem {
   id: number

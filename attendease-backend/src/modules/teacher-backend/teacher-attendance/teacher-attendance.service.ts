@@ -7,6 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { AttendanceStatus, SessionStatus } from '@prisma/client';
+import { getTodayManilaDateString } from '../../../common/utils/date.util.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 import { TeacherDashboardService } from '../teacher-dashboard/teacher-dashboard.service.js';
 import { AttendanceFilterDto } from './dto/attendance-filter.dto.js';
@@ -19,6 +20,7 @@ import {
   AttendanceSummary,
   AttendanceUpdateResponse,
   BulkAttendanceUpdateResponse,
+  LockSessionResponse,
   SingleAttendanceRecordResponse,
 } from './interfaces/attendance-response.interface.js';
 
@@ -344,6 +346,15 @@ export class TeacherAttendanceService {
       );
     }
 
+    if (
+      this.formatDateOnly(existing.session.sessionDate) >
+      getTodayManilaDateString()
+    ) {
+      throw new BadRequestException(
+        'Cannot modify attendance for a future class date. Attendance opens on the scheduled session date.',
+      );
+    }
+
     const newStatus = dto.status as AttendanceStatus;
 
     try {
@@ -438,6 +449,12 @@ export class TeacherAttendanceService {
     if (session.isAttendanceLocked) {
       throw new ConflictException(
         'Cannot save attendance changes: this class session is locked.',
+      );
+    }
+
+    if (dto.classDate > getTodayManilaDateString()) {
+      throw new BadRequestException(
+        'Cannot save attendance changes for a future class date. Attendance opens on the scheduled session date.',
       );
     }
 
@@ -546,5 +563,83 @@ export class TeacherAttendanceService {
         'Unable to save attendance changes at this time. Please try again.',
       );
     }
+  }
+
+  async lockSession(
+    facultyId: number,
+    sessionId: number,
+  ): Promise<LockSessionResponse> {
+    const session = await this.prisma.classSession.findUnique({
+      where: { id: sessionId },
+      include: {
+        subject: {
+          select: {
+            id: true,
+            facultyId: true,
+            subjectCode: true,
+            subjectName: true,
+          },
+        },
+        _count: {
+          select: { attendanceRecords: true },
+        },
+      },
+    });
+
+    if (!session) {
+      throw new NotFoundException('Class session was not found.');
+    }
+
+    if (session.subject.facultyId !== facultyId) {
+      throw new ForbiddenException(
+        'You are not authorized to finalize or lock this class session.',
+      );
+    }
+
+    if (session.status === SessionStatus.no_class) {
+      throw new BadRequestException(
+        'Cannot finalize and lock a cancelled (No Class) session.',
+      );
+    }
+
+    const sessionDateStr = this.formatDateOnly(session.sessionDate);
+    if (sessionDateStr > getTodayManilaDateString()) {
+      throw new BadRequestException(
+        'Cannot finalize and lock a future class session.',
+      );
+    }
+
+    if (session.isAttendanceLocked) {
+      throw new ConflictException(
+        'This class session is already finalized and locked.',
+      );
+    }
+
+    const updated = await this.prisma.classSession.update({
+      where: { id: session.id },
+      data: {
+        isAttendanceLocked: true,
+        ...(session.status === SessionStatus.scheduled &&
+        session._count.attendanceRecords > 0
+          ? { status: SessionStatus.held }
+          : {}),
+      },
+    });
+
+    return {
+      success: true,
+      message:
+        'Class session finalized and locked. Only approved excuse requests can update attendance afterward.',
+      data: {
+        sessionId: updated.id,
+        subjectId: session.subject.id,
+        subjectCode: session.subject.subjectCode,
+        subjectName: session.subject.subjectName,
+        classDate: this.formatDateOnly(updated.sessionDate),
+        sessionStatus: updated.status,
+        isLocked: updated.isAttendanceLocked,
+        recordedCount: session._count.attendanceRecords,
+      },
+    };
   }
 }

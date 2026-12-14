@@ -372,9 +372,13 @@ export class TeacherConcernsService {
       if (
         targetStatus === ExcuseStatus.approved &&
         excuse.attendanceRecord.status !== AttendanceStatus.excused &&
-        !excuse.attendanceRecord.session.isAttendanceLocked &&
         excuse.attendanceRecord.session.status !== SessionStatus.no_class
       ) {
+        const lockNote = excuse.attendanceRecord.session.isAttendanceLocked
+          ? ' (locked session)'
+          : '';
+        const auditDetail = dto.responseNote?.trim() || excuse.reason;
+
         await tx.attendanceRecord.update({
           where: { id: excuse.attendanceRecordId },
           data: {
@@ -389,7 +393,7 @@ export class TeacherConcernsService {
             oldStatus: excuse.attendanceRecord.status,
             newStatus: AttendanceStatus.excused,
             changedBy: facultyId,
-            reason: `Excuse #${excuseId} approved: ${responseText}`.slice(
+            reason: `Excuse #${excuseId} approved${lockNote}: ${auditDetail}`.slice(
               0,
               255,
             ),

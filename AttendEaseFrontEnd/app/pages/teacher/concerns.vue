@@ -587,7 +587,7 @@ onMounted(loadConcerns)
               <option value="rejected">Reject</option>
             </select>
             <small v-if="selectedExcuse.isSessionLocked" class="field-hint">
-              Note: Attendance for this session is locked, so approving updates the excuse status without modifying the locked attendance record.
+              Note: This class session is finalized and locked for manual edits, but approving this excuse request will still update the student's attendance to Excused and log an entry in the attendance audit trail.
             </small>
           </div>
 

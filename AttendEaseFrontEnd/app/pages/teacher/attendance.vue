@@ -9,6 +9,7 @@ import type {
   BulkAttendanceUpdateResponse,
   ClassStatusResponse,
   EarlyWarningRegisterResponse,
+  LockSessionResponse,
   SubjectStudentsResponse,
 } from '~/types'
 
@@ -48,6 +49,9 @@ const registerInfo = ref<AttendanceRegisterResponse | null>(null)
 
 const loading = ref(true)
 const saving = ref(false)
+const locking = ref(false)
+const showLockModal = ref(false)
+const lockError = ref('')
 const saveMessage = ref('')
 const errorMessage = ref('')
 
@@ -61,6 +65,25 @@ const isEditingBlocked = computed(() => {
   if (!classStatus.value) return false
   return !classStatus.value.canRecord || classStatus.value.isLocked
 })
+
+const canLockSession = computed(() =>
+  Boolean(
+    classStatus.value?.sessionId &&
+      classStatus.value.canRecord &&
+      !classStatus.value.isLocked,
+  ),
+)
+
+const hasUnsavedChanges = computed(() =>
+  students.value.some(
+    row =>
+      (row.attendanceId === null && row.status !== 'Not Recorded') ||
+      (row.attendanceId !== null &&
+        row.status !== 'Not Recorded' &&
+        (row.status !== row.originalStatus ||
+          row.remarks.trim() !== row.originalRemarks.trim())),
+  ),
+)
 
 const presentCount = computed(() =>
   students.value.filter(student => student.status === 'Present').length,
@@ -311,7 +334,55 @@ async function saveAttendance() {
   }
 }
 
+function openLockModal() {
+  if (!canLockSession.value) return
+  lockError.value = ''
+  showLockModal.value = true
+}
+
+function closeLockModal() {
+  if (locking.value) return
+  showLockModal.value = false
+  lockError.value = ''
+}
+
+function formatDisplayDate(dateStr: string) {
+  return new Date(`${dateStr}T00:00:00`).toLocaleDateString('en-US', {
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  })
+}
+
+async function confirmLockSession() {
+  const sessionId = classStatus.value?.sessionId
+  if (!sessionId) return
+
+  locking.value = true
+  lockError.value = ''
+  errorMessage.value = ''
+  saveMessage.value = ''
+
+  try {
+    const res = await patch<LockSessionResponse>(
+      `/teacher/attendance/sessions/${sessionId}/lock`,
+    )
+    showLockModal.value = false
+    await loadAttendanceForDate()
+    saveMessage.value = res.message
+  } catch (error: unknown) {
+    lockError.value = extractErrorMessage(
+      error,
+      'Unable to finalize and lock this class session.',
+    )
+  } finally {
+    locking.value = false
+  }
+}
+
 watch([selectedSubjectId, selectedDate], () => {
+  showLockModal.value = false
+  lockError.value = ''
   if (selectedSubjectId.value !== null) {
     loadAttendanceForDate()
   }
@@ -358,10 +429,19 @@ onMounted(() => {
 
     <div
       v-if="classStatus && isEditingBlocked"
-      class="feedback-banner notice-banner"
+      class="feedback-banner"
+      :class="classStatus.isLocked ? 'locked-banner' : 'notice-banner'"
     >
       <span>
-        <strong>{{ classStatus.sessionStatus === 'no_class' ? 'No Class:' : 'Notice:' }}</strong>
+        <strong>
+          {{
+            classStatus.isLocked
+              ? 'Locked:'
+              : classStatus.sessionStatus === 'no_class'
+                ? 'No Class:'
+                : 'Notice:'
+          }}
+        </strong>
         {{ classStatus.message }}
       </span>
     </div>
@@ -404,21 +484,38 @@ onMounted(() => {
     <section class="attendance-section">
       <div class="section-heading">
         <div>
-          <h2>Student Attendance</h2>
+          <div class="heading-title-row">
+            <h2>Student Attendance</h2>
+            <span v-if="classStatus?.isLocked" class="locked-badge">
+              Locked
+            </span>
+          </div>
           <p v-if="selectedSubject">
             {{ selectedSubject.code }} - {{ selectedSubject.name }} · {{ selectedSubject.schedule }}
             <template v-if="registerInfo?.message"> · {{ registerInfo.message }}</template>
           </p>
         </div>
 
-        <button
-          type="button"
-          class="mark-all-button"
-          :disabled="isEditingBlocked || loading || students.length === 0"
-          @click="markAllPresent"
-        >
-          Mark All Present
-        </button>
+        <div class="header-actions">
+          <button
+            type="button"
+            class="mark-all-button"
+            :disabled="isEditingBlocked || loading || students.length === 0"
+            @click="markAllPresent"
+          >
+            Mark All Present
+          </button>
+
+          <button
+            v-if="canLockSession"
+            type="button"
+            class="lock-button"
+            :disabled="saving || locking || loading"
+            @click="openLockModal"
+          >
+            Finalize &amp; Lock Session
+          </button>
+        </div>
       </div>
 
       <div class="table-wrapper">
@@ -489,6 +586,9 @@ onMounted(() => {
         <p v-if="saveMessage" class="save-message">
           {{ saveMessage }}
         </p>
+        <span v-else-if="classStatus?.isLocked" class="helper-hint">
+          Session is locked. Manual edits are disabled; only approved excuse requests can update attendance.
+        </span>
         <span v-else class="helper-hint">
           Unmarked ("Not Recorded") rows are skipped when saving.
         </span>
@@ -503,6 +603,68 @@ onMounted(() => {
         </button>
       </div>
     </section>
+
+    <!-- Finalize & Lock Session Confirmation Modal -->
+    <div
+      v-if="showLockModal"
+      class="modal-overlay"
+      @click.self="closeLockModal"
+    >
+      <section class="modal-card">
+        <div class="modal-heading">
+          <div>
+            <h2>Finalize &amp; Lock Session</h2>
+            <p v-if="selectedSubject">
+              {{ selectedSubject.code }} - {{ selectedSubject.name }} · {{ formatDisplayDate(selectedDate) }}
+            </p>
+          </div>
+          <button
+            type="button"
+            class="close-button"
+            :disabled="locking"
+            @click="closeLockModal"
+          >
+            ×
+          </button>
+        </div>
+
+        <p class="modal-body-text">
+          Locking this session prevents further manual edits. Only approved excuse
+          requests can update attendance afterward. Continue?
+        </p>
+
+        <div v-if="hasUnsavedChanges" class="modal-warning">
+          You have unsaved attendance changes on this page. Cancel and click
+          <strong>Save Attendance</strong> first if you want to keep those edits.
+        </div>
+
+        <div v-else-if="notRecordedCount > 0" class="modal-warning">
+          There {{ notRecordedCount === 1 ? 'is 1 student' : `are ${notRecordedCount} students` }}
+          still marked as <strong>Not Recorded</strong> for this session.
+        </div>
+
+        <p v-if="lockError" class="modal-error">{{ lockError }}</p>
+
+        <div class="modal-actions">
+          <button
+            type="button"
+            class="cancel-button"
+            :disabled="locking"
+            @click="closeLockModal"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="confirm-lock-button"
+            :disabled="locking"
+            @click="confirmLockSession"
+          >
+            {{ locking ? 'Locking...' : 'Confirm & Lock Session' }}
+          </button>
+        </div>
+      </section>
+    </div>
   </div>
 </template>
 
@@ -731,6 +893,162 @@ onMounted(() => {
   text-align: center;
 }
 
+.heading-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.locked-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  border-radius: 4px;
+  background: #fee2e2;
+  color: #b42318;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+}
+
+.locked-banner {
+  background: #fee2e2;
+  border-color: #fecaca;
+  color: #b42318;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lock-button {
+  padding: 10px 14px;
+  border: 1px solid #b42318;
+  border-radius: 4px;
+  background: var(--surface);
+  color: #b42318;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.lock-button:hover:not(:disabled) {
+  background: #fee2e2;
+}
+
+.lock-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 480px;
+  padding: 24px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.modal-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.modal-heading h2 {
+  margin: 0 0 4px;
+  color: var(--text);
+  font-size: 18px;
+}
+
+.modal-heading p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.close-button {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 24px;
+  line-height: 1;
+}
+
+.modal-body-text {
+  margin: 0 0 16px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.modal-warning {
+  margin-bottom: 16px;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.modal-error {
+  margin: 0 0 12px;
+  color: #b42318;
+  font-size: 12px;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.cancel-button,
+.confirm-lock-button {
+  padding: 9px 14px;
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cancel-button {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.confirm-lock-button {
+  border: 1px solid #b42318;
+  background: #b42318;
+  color: #ffffff;
+}
+
+.confirm-lock-button:disabled,
+.cancel-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 @media (max-width: 1000px) {
   .summary-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -753,7 +1071,13 @@ onMounted(() => {
     flex-direction: column;
   }
 
+  .header-actions {
+    width: 100%;
+    flex-direction: column;
+  }
+
   .mark-all-button,
+  .lock-button,
   .save-button {
     width: 100%;
   }

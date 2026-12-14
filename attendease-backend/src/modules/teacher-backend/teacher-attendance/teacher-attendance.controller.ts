@@ -75,4 +75,12 @@ export class TeacherAttendanceController {
       dto,
     );
   }
+
+  @Patch('sessions/:sessionId/lock')
+  lockSession(
+    @CurrentUser('userId') facultyId: number,
+    @Param('sessionId', ParseIntPipe) sessionId: number,
+  ) {
+    return this.teacherAttendanceService.lockSession(facultyId, sessionId);
+  }
 }

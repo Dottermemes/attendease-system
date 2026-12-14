@@ -280,7 +280,22 @@ export class TeacherDashboardService {
         sessionStatus: session.status,
         isLocked: true,
         reason: null,
-        message: 'Attendance for this class session is locked and finalized.',
+        message:
+          'Attendance for this class session is finalized and locked. Manual edits are disabled; only approved excuse requests can update attendance.',
+      };
+    }
+
+    if (dateStr > this.getTodayDateString()) {
+      return {
+        subjectId,
+        date: dateStr,
+        canRecord: false,
+        sessionId: session.id,
+        sessionStatus: session.status,
+        isLocked: false,
+        reason: null,
+        message:
+          'Cannot record attendance for a future class date. Attendance opens on the scheduled session date.',
       };
     }
 
@@ -333,6 +348,12 @@ export class TeacherDashboardService {
     if (session.isAttendanceLocked) {
       throw new ConflictException(
         'Cannot record attendance: this class session is already locked.',
+      );
+    }
+
+    if (dto.date > this.getTodayDateString()) {
+      throw new BadRequestException(
+        'Cannot record attendance for a future class date. Attendance opens on the scheduled session date.',
       );
     }
 
