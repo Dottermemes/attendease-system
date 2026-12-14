@@ -4,9 +4,10 @@ import {
   ForbiddenException,
   Injectable,
   InternalServerErrorException,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { SessionStatus } from '@prisma/client';
+import { Prisma, SessionStatus } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 import { TeacherDashboardService } from '../teacher-dashboard/teacher-dashboard.service.js';
 import {
@@ -36,6 +37,8 @@ import {
 
 @Injectable()
 export class TeacherCalendarService {
+  private readonly logger = new Logger(TeacherCalendarService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly teacherDashboardService: TeacherDashboardService,
@@ -731,57 +734,60 @@ export class TeacherCalendarService {
       dto.room !== undefined && dto.room !== existing.subject.room;
 
     try {
-      const result = await this.prisma.$transaction(async (tx) => {
-        const updatedSession = await tx.classSession.update({
-          where: { id: existing.id },
-          data: {
-            ...(dateChanged ? { sessionDate: nextDate } : {}),
-            ...(dto.startTime !== undefined
-              ? {
-                  startTime: dto.startTime
-                    ? this.parseTimeOnly(dto.startTime)
-                    : null,
-                }
-              : {}),
-            ...(dto.endTime !== undefined
-              ? {
-                  endTime: dto.endTime
-                    ? this.parseTimeOnly(dto.endTime)
-                    : null,
-                }
-              : {}),
-          },
-        });
-
-        let latestRoom = existing.subject.room;
-        if (dto.room !== undefined) {
-          const updatedSubject = await tx.subject.update({
-            where: { id: existing.subjectId },
-            data: { room: dto.room },
-            select: { room: true },
-          });
-          latestRoom = updatedSubject.room;
-        }
-
-        let earlyWarningsSynced = false;
-        if (dateChanged && existing._count.attendanceRecords > 0) {
-          const enrollments = await tx.enrollment.findMany({
-            where: { subjectId: existing.subjectId },
-            select: { id: true },
+      const result = await this.prisma.$transaction(
+        async (tx) => {
+          const updatedSession = await tx.classSession.update({
+            where: { id: existing.id },
+            data: {
+              ...(dateChanged ? { sessionDate: nextDate } : {}),
+              ...(dto.startTime !== undefined
+                ? {
+                    startTime: dto.startTime
+                      ? this.parseTimeOnly(dto.startTime)
+                      : null,
+                  }
+                : {}),
+              ...(dto.endTime !== undefined
+                ? {
+                    endTime: dto.endTime
+                      ? this.parseTimeOnly(dto.endTime)
+                      : null,
+                  }
+                : {}),
+            },
           });
 
-          for (const enrollment of enrollments) {
-            await this.teacherDashboardService.syncEarlyWarningForEnrollment(
-              tx,
-              enrollment.id,
-            );
+          let latestRoom = existing.subject.room;
+          if (roomUpdatedOnSubject && dto.room !== undefined) {
+            const updatedSubject = await tx.subject.update({
+              where: { id: existing.subjectId },
+              data: { room: dto.room },
+              select: { room: true },
+            });
+            latestRoom = updatedSubject.room;
           }
 
-          earlyWarningsSynced = enrollments.length > 0;
-        }
+          let earlyWarningsSynced = false;
+          if (dateChanged && existing._count.attendanceRecords > 0) {
+            const enrollments = await tx.enrollment.findMany({
+              where: { subjectId: existing.subjectId },
+              select: { id: true },
+            });
 
-        return { updatedSession, latestRoom, earlyWarningsSynced };
-      });
+            for (const enrollment of enrollments) {
+              await this.teacherDashboardService.syncEarlyWarningForEnrollment(
+                tx,
+                enrollment.id,
+              );
+            }
+
+            earlyWarningsSynced = enrollments.length > 0;
+          }
+
+          return { updatedSession, latestRoom, earlyWarningsSynced };
+        },
+        { timeout: 15000 },
+      );
 
       return {
         success: true,
@@ -819,6 +825,20 @@ export class TeacherCalendarService {
       ) {
         throw error;
       }
+
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException(
+          `Another class session already exists for ${existing.subject.subjectCode} on ${nextDateStr}.`,
+        );
+      }
+
+      this.logger.error(
+        `Failed to update class session #${sessionId}`,
+        error instanceof Error ? error.stack : String(error),
+      );
 
       throw new InternalServerErrorException(
         'Unable to update class session at this time. Please try again.',
