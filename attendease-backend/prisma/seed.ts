@@ -4,11 +4,28 @@ import {
   PrismaClient,
   SessionStatus,
   UserRole,
+  WarningRiskLevel,
   WarningStatus,
 } from '@prisma/client';
 import bcrypt from 'bcrypt';
+import { evaluateStudentRisk } from '../src/common/utils/early-warning-rules.util.js';
+
+try {
+  // Load attendease-backend/.env automatically on Node 20.12+ / 22+ / 24+ when invoked via `npx tsx prisma/seed.ts`
+  (process as NodeJS.Process & { loadEnvFile?: () => void }).loadEnvFile?.();
+} catch {
+  // Ignore if .env is not present or already loaded by the shell
+}
 
 const prisma = new PrismaClient();
+
+function utcDate(isoDate: string): Date {
+  return new Date(`${isoDate}T00:00:00.000Z`);
+}
+
+function utcTime(hour: number, minute: number): Date {
+  return new Date(Date.UTC(1970, 0, 1, hour, minute, 0));
+}
 
 async function main() {
   const passwordHash = await bcrypt.hash('password123', 10);
@@ -131,11 +148,11 @@ async function main() {
   });
 
   const ite12 = await prisma.subject.upsert({
-    where: { subjectCode: 'IT 104' },
+    where: { subjectCode: 'ITE 12' },
     update: {},
     create: {
       facultyId: profElena.id,
-      subjectCode: 'IT 104',
+      subjectCode: 'ITE 12',
       subjectName: 'Networking',
       section: 'BSIT 2A',
       schedule: 'Mon / Wed · 1:00–2:30 PM',
@@ -144,11 +161,11 @@ async function main() {
   });
 
   const ite15 = await prisma.subject.upsert({
-    where: { subjectCode: 'CSC 104' },
+    where: { subjectCode: 'ITE 15' },
     update: {},
     create: {
       facultyId: profElena.id,
-      subjectCode: 'CSC 104',
+      subjectCode: 'ITE 15',
       subjectName: 'OOP',
       section: 'BSIT 2A',
       schedule: 'Tue / Thu · 1:00–2:30 PM',
@@ -171,7 +188,7 @@ async function main() {
 
   // 4. Enroll all 3 students in Prof. Elena's 4 subjects
   const elenaSubjects = [ite14, ite18, ite12, ite15];
-  const students = [maria, joshua, carlo];
+  const students = [carlo, joshua, maria];
   const enrollmentMap = new Map<string, number>();
 
   for (const subj of elenaSubjects) {
@@ -197,128 +214,245 @@ async function main() {
     }
   }
 
-  // 5. Class sessions (includes Sep 14 "No Class" seminar for ITE 14)
-  const ite14Sep09 = await prisma.classSession.upsert({
-    where: {
-      subjectId_sessionDate: {
-        subjectId: ite14.id,
-        sessionDate: new Date('2026-09-09T00:00:00.000Z'),
-      },
-    },
-    update: {},
-    create: {
-      subjectId: ite14.id,
-      sessionDate: new Date('2026-09-09T00:00:00.000Z'),
-      status: SessionStatus.held,
-    },
-  });
+  // 5. Idempotently clear old sessions, attendance records, excuse requests, audit logs,
+  //    monitoring logs, and early warnings for ITE 14 and ITE 18 before re-seeding
+  const targetSubjectIds = [ite14.id, ite18.id];
 
-  await prisma.classSession.upsert({
-    where: {
-      subjectId_sessionDate: {
-        subjectId: ite14.id,
-        sessionDate: new Date('2026-09-14T00:00:00.000Z'),
-      },
-    },
-    update: {},
-    create: {
-      subjectId: ite14.id,
-      sessionDate: new Date('2026-09-14T00:00:00.000Z'),
-      status: SessionStatus.no_class,
-      cancellationReason: 'Department seminar',
-    },
-  });
+  const [existingSessions, existingEnrollments] = await Promise.all([
+    prisma.classSession.findMany({
+      where: { subjectId: { in: targetSubjectIds } },
+      select: { id: true },
+    }),
+    prisma.enrollment.findMany({
+      where: { subjectId: { in: targetSubjectIds } },
+      select: { id: true },
+    }),
+  ]);
 
-  const ite14Sep16 = await prisma.classSession.upsert({
-    where: {
-      subjectId_sessionDate: {
-        subjectId: ite14.id,
-        sessionDate: new Date('2026-09-16T00:00:00.000Z'),
-      },
-    },
-    update: {},
-    create: {
-      subjectId: ite14.id,
-      sessionDate: new Date('2026-09-16T00:00:00.000Z'),
-      status: SessionStatus.held,
-    },
-  });
+  const existingSessionIds = existingSessions.map((s) => s.id);
+  const existingEnrollmentIds = existingEnrollments.map((e) => e.id);
 
-  const ite18Sep15 = await prisma.classSession.upsert({
-    where: {
-      subjectId_sessionDate: {
-        subjectId: ite18.id,
-        sessionDate: new Date('2026-09-15T00:00:00.000Z'),
-      },
-    },
-    update: {},
-    create: {
-      subjectId: ite18.id,
-      sessionDate: new Date('2026-09-15T00:00:00.000Z'),
-      status: SessionStatus.held,
-    },
-  });
+  const [existingAttendance, existingWarnings] = await Promise.all([
+    existingSessionIds.length > 0
+      ? prisma.attendanceRecord.findMany({
+          where: { sessionId: { in: existingSessionIds } },
+          select: { id: true },
+        })
+      : Promise.resolve([]),
+    existingEnrollmentIds.length > 0
+      ? prisma.earlyWarning.findMany({
+          where: { enrollmentId: { in: existingEnrollmentIds } },
+          select: { id: true },
+        })
+      : Promise.resolve([]),
+  ]);
 
-  const ite18Sep17 = await prisma.classSession.upsert({
-    where: {
-      subjectId_sessionDate: {
-        subjectId: ite18.id,
-        sessionDate: new Date('2026-09-17T00:00:00.000Z'),
-      },
-    },
-    update: {},
-    create: {
-      subjectId: ite18.id,
-      sessionDate: new Date('2026-09-17T00:00:00.000Z'),
-      status: SessionStatus.scheduled,
-    },
-  });
+  const existingAttendanceIds = existingAttendance.map((a) => a.id);
+  const existingWarningIds = existingWarnings.map((w) => w.id);
 
-  // 6. Attendance records (Maria left unrecorded on ITE 18 Sep 17 so you can POST it live)
-  const records = [
-    { enr: enrollmentMap.get(`${maria.id}-${ite14.id}`)!, session: ite14Sep09.id, status: AttendanceStatus.absent },
-    { enr: enrollmentMap.get(`${maria.id}-${ite14.id}`)!, session: ite14Sep16.id, status: AttendanceStatus.absent },
-    { enr: enrollmentMap.get(`${joshua.id}-${ite18.id}`)!, session: ite18Sep15.id, status: AttendanceStatus.absent },
-    { enr: enrollmentMap.get(`${joshua.id}-${ite18.id}`)!, session: ite18Sep17.id, status: AttendanceStatus.absent },
-    { enr: enrollmentMap.get(`${carlo.id}-${ite18.id}`)!, session: ite18Sep17.id, status: AttendanceStatus.present },
-  ];
-
-  for (const r of records) {
-    await prisma.attendanceRecord.upsert({
-      where: { enrollmentId_sessionId: { enrollmentId: r.enr, sessionId: r.session } },
-      update: {status: r.status},
-      create: {
-        enrollmentId: r.enr,
-        sessionId: r.session,
-        status: r.status,
-        markedBy: profElena.id,
-      },
-    });
-  }
-
-  // 7. Active early warnings for Maria (ITE 14) and Joshua (ITE 18)
-  for (const enrId of [
-    enrollmentMap.get(`${maria.id}-${ite14.id}`)!,
-    enrollmentMap.get(`${joshua.id}-${ite18.id}`)!,
-  ]) {
-    const exists = await prisma.earlyWarning.findFirst({
-      where: { enrollmentId: enrId, categoryId: consecutiveCategory.id, warningStatus: WarningStatus.active },
-    });
-    if (!exists) {
-      await prisma.earlyWarning.create({
-        data: {
-          enrollmentId: enrId,
-          categoryId: consecutiveCategory.id,
-          consecutiveAbsences: 2,
-          absenceCount: 2,
-          warningStatus: WarningStatus.active,
-        },
+  await prisma.$transaction(async (tx) => {
+    if (existingAttendanceIds.length > 0) {
+      await tx.excuseRequest.deleteMany({
+        where: { attendanceRecordId: { in: existingAttendanceIds } },
+      });
+      await tx.attendanceAuditLog.deleteMany({
+        where: { attendanceRecordId: { in: existingAttendanceIds } },
+      });
+      await tx.attendanceRecord.deleteMany({
+        where: { id: { in: existingAttendanceIds } },
       });
     }
+
+    if (existingSessionIds.length > 0) {
+      await tx.classSession.deleteMany({
+        where: { id: { in: existingSessionIds } },
+      });
+    }
+
+    if (existingWarningIds.length > 0) {
+      await tx.appointment.updateMany({
+        where: { earlyWarningId: { in: existingWarningIds } },
+        data: { earlyWarningId: null },
+      });
+      await tx.earlyWarningMonitoringLog.deleteMany({
+        where: { warningId: { in: existingWarningIds } },
+      });
+      await tx.earlyWarning.deleteMany({
+        where: { id: { in: existingWarningIds } },
+      });
+    }
+  });
+
+  // 6. Seed 12 held sessions for ITE 14 (Mon/Wed) and 12 held sessions for ITE 18 (Tue/Thu)
+  const ite14Dates = [
+    '2026-09-07',
+    '2026-09-16',
+    '2026-09-28',
+    '2026-10-07',
+    '2026-10-19',
+    '2026-10-28',
+    '2026-11-09',
+    '2026-11-18',
+    '2026-11-30',
+    '2026-12-07',
+    '2026-12-09',
+    '2026-12-14',
+  ];
+
+  const ite18Dates = [
+    '2026-09-08',
+    '2026-09-17',
+    '2026-09-29',
+    '2026-10-08',
+    '2026-10-20',
+    '2026-10-29',
+    '2026-11-10',
+    '2026-11-12',
+    '2026-11-24',
+    '2026-12-08',
+    '2026-12-10',
+    '2026-12-15',
+  ];
+
+  const ite14AbsencesByStudent = new Map<number, Set<string>>([
+    [carlo.id, new Set()],
+    [joshua.id, new Set(['2026-10-07', '2026-11-18'])],
+    [maria.id, new Set()],
+  ]);
+
+  const ite18AbsencesByStudent = new Map<number, Set<string>>([
+    [carlo.id, new Set(['2026-10-08'])],
+    [joshua.id, new Set(['2026-11-10', '2026-11-12'])],
+    [maria.id, new Set(['2026-12-08', '2026-12-10', '2026-12-15'])],
+  ]);
+
+  type SeededRecordEval = {
+    status: AttendanceStatus;
+    sessionDate: Date;
+    sessionStatus: SessionStatus;
+  };
+  const ite18EvalInputsByStudent = new Map<number, SeededRecordEval[]>([
+    [carlo.id, []],
+    [joshua.id, []],
+    [maria.id, []],
+  ]);
+
+  // Seed ITE 14 sessions & attendance
+  for (const dateStr of ite14Dates) {
+    const sessionDate = utcDate(dateStr);
+    const session = await prisma.classSession.create({
+      data: {
+        subjectId: ite14.id,
+        sessionDate,
+        startTime: utcTime(8, 0),
+        endTime: utcTime(9, 30),
+        status: SessionStatus.held,
+      },
+    });
+
+    await prisma.attendanceRecord.createMany({
+      data: students.map((stud) => {
+        const isAbsent = ite14AbsencesByStudent.get(stud.id)!.has(dateStr);
+        return {
+          enrollmentId: enrollmentMap.get(`${stud.id}-${ite14.id}`)!,
+          sessionId: session.id,
+          status: isAbsent ? AttendanceStatus.absent : AttendanceStatus.present,
+          markedBy: profElena.id,
+        };
+      }),
+    });
   }
 
-  // 8. Print ready-to-use JWTs for Postman testing
-  const jwtService = new JwtService({ secret: process.env.JWT_SECRET });
+  // Seed ITE 18 sessions & attendance
+  for (const dateStr of ite18Dates) {
+    const sessionDate = utcDate(dateStr);
+    const session = await prisma.classSession.create({
+      data: {
+        subjectId: ite18.id,
+        sessionDate,
+        startTime: utcTime(10, 0),
+        endTime: utcTime(11, 30),
+        status: SessionStatus.held,
+      },
+    });
+
+    await prisma.attendanceRecord.createMany({
+      data: students.map((stud) => {
+        const isAbsent = ite18AbsencesByStudent.get(stud.id)!.has(dateStr);
+        const status = isAbsent
+          ? AttendanceStatus.absent
+          : AttendanceStatus.present;
+
+        ite18EvalInputsByStudent.get(stud.id)!.push({
+          status,
+          sessionDate,
+          sessionStatus: SessionStatus.held,
+        });
+
+        return {
+          enrollmentId: enrollmentMap.get(`${stud.id}-${ite18.id}`)!,
+          sessionId: session.id,
+          status,
+          markedBy: profElena.id,
+        };
+      }),
+    });
+  }
+
+  // 7. Seed Early Warnings for ITE 18 matching the backend's tiered risk rules
+  //    - Maria Santos (ITE 18): 3 consecutive absences (Dec 8, Dec 10, Dec 15) -> High Risk (Critical)
+  //    - Joshua Reyes (ITE 18): 2 consecutive absences (Nov 10, Nov 12; 16.7% rate) -> Moderate Risk (At Risk)
+  //    - Carlo Mendoza & ITE 14: no active early warnings seeded
+  const ite18WarningTargets = [
+    { student: joshua, label: 'Joshua Reyes (ITE 18)' },
+    { student: maria, label: 'Maria Santos (ITE 18)' },
+  ];
+
+  const seededWarningsSummary: Array<{
+    student: string;
+    riskLevel: WarningRiskLevel;
+    rangeLabel: string;
+    consecutiveAbsences: number;
+    absenceCount: number;
+  }> = [];
+
+  for (const target of ite18WarningTargets) {
+    const enrollmentId = enrollmentMap.get(`${target.student.id}-${ite18.id}`)!;
+    const assessment = evaluateStudentRisk(
+      ite18EvalInputsByStudent.get(target.student.id)!,
+    );
+
+    const riskLevel: WarningRiskLevel =
+      assessment.level === 'none'
+        ? WarningRiskLevel.moderate
+        : assessment.level;
+
+    await prisma.earlyWarning.create({
+      data: {
+        enrollmentId,
+        categoryId: consecutiveCategory.id,
+        consecutiveAbsences: assessment.consecutiveAbsences,
+        absenceCount: assessment.totalAbsences,
+        warningStatus: WarningStatus.active,
+        riskLevel,
+        rangeLabel: assessment.rangeLabel,
+        triggerBasis: assessment.basis,
+        recoveryStreak: assessment.recoveryStreak,
+      },
+    });
+
+    seededWarningsSummary.push({
+      student: target.label,
+      riskLevel,
+      rangeLabel: assessment.rangeLabel,
+      consecutiveAbsences: assessment.consecutiveAbsences,
+      absenceCount: assessment.totalAbsences,
+    });
+  }
+
+  // 8. Print ready-to-use JWTs for local/Postman testing
+  const jwtSecret = process.env.JWT_SECRET ?? 'attendease-dev-secret-key';
+  const jwtService = new JwtService({ secret: jwtSecret });
   const teacherToken = jwtService.sign(
     { sub: profElena.id, email: profElena.email, role: profElena.role },
     { expiresIn: '8h' },
@@ -332,9 +466,16 @@ async function main() {
   console.log({
     profElenaId: profElena.id,
     ite14Id: ite14.id,
+    ite14Sessions: ite14Dates.length,
     ite18Id: ite18.id,
+    ite18Sessions: ite18Dates.length,
     restrictedSubjectId: otherSubject.id,
-    mariaStudentId: maria.id,
+    studentIds: {
+      carlo: carlo.id,
+      joshua: joshua.id,
+      maria: maria.id,
+    },
+    seededActiveWarnings: seededWarningsSummary,
   });
   console.log('\nBearer Token for Prof. Elena Cruz (Teacher):\n' + teacherToken);
   console.log('\nBearer Token for Maria Santos (Student):\n' + studentToken + '\n');
