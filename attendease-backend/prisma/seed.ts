@@ -30,6 +30,109 @@ function utcTime(hour: number, minute: number): Date {
 async function main() {
   const passwordHash = await bcrypt.hash('password123', 10);
 
+  // 0. Remove obsolete duplicate subjects (ITE 12 -> IT 104, ITE 15 -> CSC 104)
+  //    along with all dependent records in FK-safe order
+  const obsoleteSubjects = await prisma.subject.findMany({
+    where: { subjectCode: { in: ['ITE 12', 'ITE 15'] } },
+    select: { id: true, subjectCode: true },
+  });
+
+  if (obsoleteSubjects.length > 0) {
+    const obsoleteSubjectIds = obsoleteSubjects.map((s) => s.id);
+
+    const [obsoleteSessions, obsoleteEnrollments] = await Promise.all([
+      prisma.classSession.findMany({
+        where: { subjectId: { in: obsoleteSubjectIds } },
+        select: { id: true },
+      }),
+      prisma.enrollment.findMany({
+        where: { subjectId: { in: obsoleteSubjectIds } },
+        select: { id: true },
+      }),
+    ]);
+
+    const obsoleteSessionIds = obsoleteSessions.map((s) => s.id);
+    const obsoleteEnrollmentIds = obsoleteEnrollments.map((e) => e.id);
+
+    const [obsoleteAttendance, obsoleteWarnings] = await Promise.all([
+      obsoleteSessionIds.length > 0 || obsoleteEnrollmentIds.length > 0
+        ? prisma.attendanceRecord.findMany({
+            where: {
+              OR: [
+                ...(obsoleteSessionIds.length > 0
+                  ? [{ sessionId: { in: obsoleteSessionIds } }]
+                  : []),
+                ...(obsoleteEnrollmentIds.length > 0
+                  ? [{ enrollmentId: { in: obsoleteEnrollmentIds } }]
+                  : []),
+              ],
+            },
+            select: { id: true },
+          })
+        : Promise.resolve([]),
+      obsoleteEnrollmentIds.length > 0
+        ? prisma.earlyWarning.findMany({
+            where: { enrollmentId: { in: obsoleteEnrollmentIds } },
+            select: { id: true },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const obsoleteAttendanceIds = obsoleteAttendance.map((a) => a.id);
+    const obsoleteWarningIds = obsoleteWarnings.map((w) => w.id);
+
+    await prisma.$transaction(async (tx) => {
+      if (obsoleteAttendanceIds.length > 0) {
+        await tx.excuseRequest.deleteMany({
+          where: { attendanceRecordId: { in: obsoleteAttendanceIds } },
+        });
+        await tx.attendanceAuditLog.deleteMany({
+          where: { attendanceRecordId: { in: obsoleteAttendanceIds } },
+        });
+        await tx.attendanceRecord.deleteMany({
+          where: { id: { in: obsoleteAttendanceIds } },
+        });
+      }
+
+      if (obsoleteWarningIds.length > 0) {
+        await tx.appointment.updateMany({
+          where: { earlyWarningId: { in: obsoleteWarningIds } },
+          data: { earlyWarningId: null },
+        });
+        await tx.earlyWarningMonitoringLog.deleteMany({
+          where: { warningId: { in: obsoleteWarningIds } },
+        });
+        await tx.earlyWarning.deleteMany({
+          where: { id: { in: obsoleteWarningIds } },
+        });
+      }
+
+      if (obsoleteSessionIds.length > 0) {
+        await tx.classSession.deleteMany({
+          where: { id: { in: obsoleteSessionIds } },
+        });
+      }
+
+      if (obsoleteEnrollmentIds.length > 0) {
+        await tx.enrollment.deleteMany({
+          where: { id: { in: obsoleteEnrollmentIds } },
+        });
+      }
+
+      await tx.grade.deleteMany({
+        where: { subjectId: { in: obsoleteSubjectIds } },
+      });
+
+      await tx.subject.deleteMany({
+        where: { id: { in: obsoleteSubjectIds } },
+      });
+    });
+
+    console.log(
+      `Removed obsolete duplicate subjects: ${obsoleteSubjects.map((s) => s.subjectCode).join(', ')}`,
+    );
+  }
+
   // 1. Lookup tables (from instructor ERD revisions)
   const consecutiveCategory = await prisma.earlyWarningCategory.upsert({
     where: { name: 'Consecutive Absences' },
@@ -147,12 +250,12 @@ async function main() {
     },
   });
 
-  const ite12 = await prisma.subject.upsert({
-    where: { subjectCode: 'ITE 12' },
+  const it104 = await prisma.subject.upsert({
+    where: { subjectCode: 'IT 104' },
     update: {},
     create: {
       facultyId: profElena.id,
-      subjectCode: 'ITE 12',
+      subjectCode: 'IT 104',
       subjectName: 'Networking',
       section: 'BSIT 2A',
       schedule: 'Mon / Wed · 1:00–2:30 PM',
@@ -160,12 +263,12 @@ async function main() {
     },
   });
 
-  const ite15 = await prisma.subject.upsert({
-    where: { subjectCode: 'ITE 15' },
+  const csc104 = await prisma.subject.upsert({
+    where: { subjectCode: 'CSC 104' },
     update: {},
     create: {
       facultyId: profElena.id,
-      subjectCode: 'ITE 15',
+      subjectCode: 'CSC 104',
       subjectName: 'OOP',
       section: 'BSIT 2A',
       schedule: 'Tue / Thu · 1:00–2:30 PM',
@@ -187,7 +290,7 @@ async function main() {
   });
 
   // 4. Enroll all 3 students in Prof. Elena's 4 subjects
-  const elenaSubjects = [ite14, ite18, ite12, ite15];
+  const elenaSubjects = [ite14, ite18, it104, csc104];
   const students = [carlo, joshua, maria];
   const enrollmentMap = new Map<string, number>();
 
